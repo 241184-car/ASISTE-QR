@@ -74,6 +74,8 @@ pnpm test
 ### 2.5 Respaldo Git
 
 ```text
+commit 3813cf7  docs: record durable backup location
+commit ed942c5  docs: phase 0 backup and migration strategy
 commit 6241e77  chore: baseline before Figma Cloud migration
 tag    pre-supabase
 ```
@@ -83,6 +85,17 @@ El tag permite volver exactamente al estado anterior a la migración:
 ```powershell
 git checkout pre-supabase
 ```
+
+Además se guardó un _bundle_ con todo el historial:
+
+| Dato      | Valor                                                                       |
+| --------- | --------------------------------------------------------------------------- |
+| Archivo   | `BACKUPS-ASISTE-QR\asisteqr-phase0-20261204-143918.bundle`                  |
+| SHA-256   | `C78FC8518AF2A4EC04E127533E13A911FB41A09DDCC54D44E8EE4D697016E747`          |
+| Restaurar | `git clone ".\asisteqr-phase0-20261204-143918.bundle" "C:\ruta\restaurada"` |
+
+Verificado: el clon restaura HEAD `3813cf7`, el tag `pre-supabase` y pasa
+`pnpm install --frozen-lockfile`, `pnpm typecheck` y 12/12 tests.
 
 > El repositorio es local. No se ha publicado en GitHub ni se ha hecho push.
 
