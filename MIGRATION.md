@@ -24,14 +24,16 @@
 
 ### 2.1 Archivo
 
-| Dato      | Valor                                                                                                     |
-| --------- | --------------------------------------------------------------------------------------------------------- |
-| Ruta      | `C:\Users\USUARIO\AppData\Local\Temp\opencode\asisteqr-backups\asisteqr-pre-supabase-20261204-141537.zip` |
-| Tamaño    | 224 237 bytes                                                                                             |
-| SHA-256   | `9295F9B5BC26FBE673E7446D0A0F0848DDBC209A517DFA6EB756A20D8F684119`                                        |
-| Archivos  | 118                                                                                                       |
-| Contenido | `src`, `.figma`, `scripts`, `tests`, `public`, configuración, lockfile y documentación                    |
-| Excluido  | `node_modules`, `.next`, `.git`, `tsconfig.tsbuildinfo` (reproducibles)                                   |
+| Dato          | Valor                                                                                                                                                       |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ruta temporal | `C:\Users\USUARIO\AppData\Local\Temp\opencode\asisteqr-backups\asisteqr-pre-supabase-20261204-141537.zip`                                                   |
+| Copia durable | `C:\Users\USUARIO\OneDrive\Documentos\1.UNAMBA\SEMESTRE 26-2\03_AIS63_Gerencia_de_Proyectos_TI\BACKUPS-ASISTE-QR\asisteqr-pre-supabase-20261204-141537.zip` |
+| Instrucciones | `BACKUPS-ASISTE-QR\LEEME-RESTAURACION.txt`                                                                                                                  |
+| Tamaño        | 224 237 bytes                                                                                                                                               |
+| SHA-256       | `9295F9B5BC26FBE673E7446D0A0F0848DDBC209A517DFA6EB756A20D8F684119`                                                                                          |
+| Archivos      | 118                                                                                                                                                         |
+| Contenido     | `src`, `.figma`, `scripts`, `tests`, `public`, configuración, lockfile y documentación                                                                      |
+| Excluido      | `node_modules`, `.next`, `.git`, `tsconfig.tsbuildinfo` (reproducibles)                                                                                     |
 
 El respaldo **no** incluye `node_modules` ni `.next`: se reconstruyen con
 `pnpm install --frozen-lockfile`. El lockfile sí está incluido.
