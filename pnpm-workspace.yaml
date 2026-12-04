@@ -1,0 +1,24 @@
+# Keep host-native binaries for builds and Linux ARM64 binaries for Lambda.
+supportedArchitectures:
+  os:
+    - current
+    - linux
+  cpu:
+    - current
+    - arm64
+  libc:
+    - current
+    - glibc
+
+# pnpm 12 reads build approvals from `allowBuilds`.
+# esbuild needs its postinstall to place the native binary used by Payload.
+allowBuilds:
+  esbuild: true
+
+# The lockfile pins lucide-react@1.87.0, published minutes before install.
+# Keep the pin and disable pnpm 12's release-age gate for this workspace.
+minimumReleaseAge: 0
+
+# Skip the automatic install-before-run check; dependencies are installed once
+# with `pnpm install`.
+verifyDepsBeforeRun: false
