@@ -6,17 +6,12 @@ escanean y el servidor registra la asistencia aplicando las reglas académicas d
 puntualidad en `America/Lima`.
 
 - **Stack:** Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 ·
-  Payload CMS 4 · Figma Cloud
-- **Backend administrado:** Payload CMS sobre la base de datos, almacenamiento y
-  autenticación provistos por Figma Cloud (`@payloadcms/figma`).
+  Payload CMS 4 · PostgreSQL en Supabase
+- **Backend:** Payload CMS con su adaptador oficial PostgreSQL y Supabase Storage opcional.
 - **Reglas académicas:** `08:00–<08:10` PRESENTE · `08:10–<08:20` TARDANZA ·
   `>=08:20` REGISTRO CERRADO. El QR se renueva cada 30 segundos.
 
-> **Estado del entorno local:** el código compila y las pruebas pasan. Para que el
-> login y los datos funcionen, este checkout necesita la conexión al backend de
-> Figma Cloud (`FIGMA_EID` o variables equivalentes). Sin ella, `/admin` y las
-> rutas que consultan Payload responden con `FigmaEnvironmentError`. Ver
-> [`DEMO.md`](./DEMO.md).
+Consulta [Migración a Supabase](MIGRACION.md) para configurar el entorno y recuperar datos del origen.
 
 ---
 
@@ -26,7 +21,7 @@ puntualidad en `America/Lima`.
 | ----------- | -------------------------- |
 | Node.js     | `^24.22.3` o `>=26.13.1`   |
 | pnpm        | `^9`, `^10`, `^11` o `^12` |
-| Backend     | Figma Cloud / Payload      |
+| Backend     | Supabase Free / PostgreSQL      |
 
 ```powershell
 node -v
@@ -54,22 +49,14 @@ Abre <http://localhost:3000>.
 - `/` redirige a `/panel` si hay sesión o a `/login` si no.
 - `/login` es el acceso de la aplicación.
 - `/panel` es el dashboard por rol.
-- `/admin` es el panel CMS de Payload (acceso de Figma).
+- `/admin` es el panel CMS de Payload con cuentas locales en `admins`.
 
 El servidor escucha en `$PORT` (3000 por defecto) mediante `scripts/dev.mjs`, que
 funciona igual en Windows, macOS y Linux (no usa sintaxis POSIX).
 
 ### Variables de entorno
 
-Las variables del backend son propiedad de Figma Cloud y **no se versionan**. Para
-desarrollo local, copia la plantilla y completa los valores que entrega la
-plataforma:
-
-```powershell
-Copy-Item .env.example .env.local
-```
-
-Nunca subas `.env.local` ni pegues secretos en el chat, capturas o documentos.
+Configura `.env.local` según [MIGRACION.md](MIGRACION.md) y ejecuta `pnpm payload migrate` antes del primer arranque.
 
 ---
 
@@ -146,20 +133,13 @@ GET /                           → 307
 GET /panel (sin sesión)         → 307
 ```
 
-Pendiente por infraestructura (no por código):
-
-```text
-GET /admin                      → 500 (FigmaEnvironmentError)
-Login real                      → requiere backend Figma Cloud
-pnpm build                      → se detiene en `payload build` por FIGMA_EID
-```
+La verificación de datos y archivos reales se realiza después de configurar Supabase.
 
 ---
 
 ## 7. Conectar el proyecto con GitHub
 
-El directorio todavía no es un repositorio Git. Para publicarlo sin subir
-secretos:
+Antes de publicar cambios, verifica que las credenciales y respaldos queden fuera del repositorio.
 
 ```powershell
 git init

@@ -1,0 +1,10 @@
+{
+  "description": "Automatiza la asistencia universitaria con códigos QR dinámicos, ofreciendo a docentes y administradores control de sesiones, alertas y reportes en tiempo real.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

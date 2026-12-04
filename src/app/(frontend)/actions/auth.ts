@@ -63,3 +63,29 @@ export async function forgotPasswordAction(
       'Si la cuenta existe y el servicio de correo está configurado, recibirás instrucciones.',
   }
 }
+
+export async function resetPasswordAction(
+  token: string,
+  _previous: AuthState,
+  formData: FormData,
+): Promise<AuthState> {
+  const password = formData.get('password')
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+    return { error: 'Ingresa una contraseña de entre 8 y 128 caracteres.' }
+  }
+  if (password !== formData.get('confirmation')) {
+    return { error: 'Las contraseñas deben coincidir.' }
+  }
+  try {
+    const payload = await getPayload({ config })
+    await payload.resetPassword({
+      collection: 'users',
+      overrideAccess: false,
+      data: { token, password },
+    })
+    await appAuth.logout()
+  } catch {
+    return { error: 'El enlace no es válido o ha vencido. Solicita uno nuevo.' }
+  }
+  redirect('/login')
+}

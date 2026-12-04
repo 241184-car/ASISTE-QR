@@ -69,21 +69,35 @@ export default function QrConsole({
     return () => window.clearInterval(timer)
   }, [])
 
+  useEffect(() => {
+    if (initialQr) setQr(initialQr)
+  }, [initialQr])
+
   const expiresIn = qr ? new Date(qr.expiresAt).getTime() - now : 0
   const closesIn = qr?.session?.registrationClosesAt
     ? new Date(qr.session.registrationClosesAt).getTime() - now
     : 0
 
+  const awaitingSession = !qr?.session?.id || closesIn <= 0
+  useEffect(() => {
+    if (!awaitingSession) return
+    const refresh = () => {
+      if (document.visibilityState === 'visible') router.refresh()
+    }
+    const timer = window.setInterval(refresh, 15_000)
+    return () => window.clearInterval(timer)
+  }, [awaitingSession, router])
+
   useEffect(() => {
     if (!qr?.session?.id || rotatingRef.current) return
     if (closesIn <= 0) return
-    if (expiresIn > 3000) return
+    if (expiresIn > 0) return
     if (Date.now() < rotationBlockedUntilRef.current) return
 
     rotatingRef.current = true
     const sessionId = qr.session.id
     void (async () => {
-      const result = await rotateQrToken(sessionId)
+      const result = await rotateQrToken(sessionId, false)
       if (result.ok) {
         setQr((current) =>
           current ? { ...current, token: result.token, expiresAt: result.expiresAt } : current,
@@ -93,8 +107,14 @@ export default function QrConsole({
         rotationBlockedUntilRef.current = Date.now() + 10_000
         setNotice(result.message)
       }
-      rotatingRef.current = false
     })()
+      .catch(() => {
+        rotationBlockedUntilRef.current = Date.now() + 5000
+        setNotice('No se pudo conectar para renovar el código. Reintentando…')
+      })
+      .finally(() => {
+        rotatingRef.current = false
+      })
   }, [closesIn, expiresIn, qr])
 
   const handleStart = () => {
@@ -166,7 +186,10 @@ export default function QrConsole({
               <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#1769AA]">
                 Modo demostración
               </p>
-              <h2 className="mt-1 text-2xl font-extrabold">Generar una sesión con QR</h2>
+              <h2 className="mt-1 text-2xl font-extrabold">Esperando una sesión programada</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-500">
+                El código aparece automáticamente cuando empieza la clase.
+              </p>
               <p className="mt-2 text-sm leading-6 text-slate-500">
                 La sesión y la asistencia son registros reales del sistema. Solo el horario de
                 inicio se ajusta para mostrar las ventanas de puntualidad sin esperar.

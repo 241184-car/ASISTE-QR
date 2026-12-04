@@ -139,15 +139,28 @@ export async function getDashboardData(user: AppUser) {
       { active: { equals: true } },
       { expiresAt: { greater_than: new Date().toISOString() } },
     ]
-    const canShowQr = !isDocente || ownSessionIds.size > 0
-    if (isDocente) conditions.push({ session: { in: [...ownSessionIds] } })
-    if (canShowQr) {
+    const activeSessionIds = visibleSessions
+      .filter((session) => session.status === 'activa')
+      .map((session) => String(session.id))
+    conditions.push({ session: { in: activeSessionIds } })
+    if (activeSessionIds.length) {
       const qrResult = await safeFind(payload, user, 'codigos-qr', {
         limit: 1,
         sort: '-createdAt',
         where: { and: conditions },
       })
-      qr = (qrResult.docs[0] as Record<string, unknown> | undefined) ?? null
+      const currentQr = qrResult.docs[0]
+      // The console can renew an expired code during the gap between cron runs.
+      const candidate =
+        currentQr ??
+        (
+          await safeFind(payload, user, 'codigos-qr', {
+            limit: 1,
+            sort: '-createdAt',
+            where: { and: [conditions[0], conditions[2]] },
+          })
+        ).docs[0]
+      qr = (candidate as Record<string, unknown> | undefined) ?? null
     }
   }
 

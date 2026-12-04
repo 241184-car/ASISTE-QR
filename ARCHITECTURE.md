@@ -10,8 +10,7 @@
    Actions o endpoints HTTP.
 4. **Payload es la capa de datos.** Sus colecciones, hooks y Local API cumplen el
    rol de repositorio; no se duplica el acceso a datos en otra capa.
-5. **La plataforma no se toca.** `buildFigmaConfig()`, `src/app/(payload)/` y los
-   scripts `.figma/make/*` se mantienen intactos.
+5. **Backend propio.** Payload usa PostgreSQL en Supabase y puede guardar archivos en Supabase Storage.
 
 ---
 
@@ -140,7 +139,7 @@ Cada request a /panel:
     → si no hay usuario: redirect('/login')
 ```
 
-- `admins` es exclusivo del panel CMS (Figma SSO).
+- `admins` es exclusivo del panel CMS (credenciales de Payload).
 - `users` es la cuenta de la aplicación (`administrador`/`docente`/`estudiante`).
 - Contraseña: mínimo 8 caracteres; bloqueo tras 8 intentos durante 15 minutos.
 
@@ -196,7 +195,7 @@ En desarrollo `autoRun` está vacío a propósito; se usa el botón
 
 | Decisión                                | Motivo                                                    |
 | --------------------------------------- | --------------------------------------------------------- |
-| No añadir `db`, `secret` ni migraciones | Figma Cloud es dueño de la base, el secreto y el runtime. |
+| Migraciones explícitas | Payload aplica el esquema versionado de PostgreSQL. |
 | No tocar `src/app/(payload)/`           | Generado/gestionado por Payload.                          |
 | No usar datos estáticos como respaldo   | Se perdería la integridad y la autoría real.              |
 | No bajar `engines.node`                 | El rango declarado es un requisito real del toolchain.    |

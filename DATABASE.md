@@ -2,24 +2,7 @@
 
 ## 1. Motor y propiedad
 
-La base de datos, el almacenamiento de archivos y el secreto de Payload son
-provistos por **Figma Cloud** a través de `@payloadcms/figma`. El proyecto:
-
-- **no** declara un adaptador `db` (Mongo/Postgres/SQLite);
-- **no** incluye migraciones ni DDL;
-- **no** debe ejecutar `@payloadcms/figma init` sin autorización.
-
-`src/payload.config.ts` usa `buildFigmaConfig()`. El esquema se define en
-`src/backend/collections/` y `src/backend/globals/`; `src/payload-types.ts` es
-generado automáticamente por Payload y **no se edita a mano**.
-
-Separación de entornos: la resolución de entorno (`FIGMA_EID` /
-`FIGMA_PROJECT_ID` + `FIGMA_ENVIRONMENT_NAME`) la hace la plataforma. No hay
-cadenas de conexión ni credenciales en el repositorio.
-
-> En este checkout no hay backend conectado: cualquier consulta real falla con
-> `FigmaEnvironmentError`. El esquema, sin embargo, es el mismo que ya estaba en
-> producción; la reorganización **no cambió slugs, campos ni relaciones**.
+Payload se conecta directamente a PostgreSQL mediante `@payloadcms/db-postgres`. Supabase aloja el esquema privado `asiste_qr`, con IDs UUID. Las migraciones se generan desde el modelo en `src/backend` y se guardan en `src/migrations`. Consulta [MIGRACION.md](MIGRACION.md) para el procedimiento de respaldo y restauración.
 
 ---
 
@@ -57,9 +40,8 @@ eventos (1) ──── (N) inscripciones-eventos
 | Campo                                                          | Tipo       | Notas                     |
 | -------------------------------------------------------------- | ---------- | ------------------------- |
 | `email`                                                        | email      | Añadido por `auth: true`. |
-| `figmaHandle`, `figmaImageUrl`, `userGroups`, `makePermission` | plataforma | Gestionados por Figma.    |
 
-Acceso: solo un usuario de `admins`. `create: () => false`.
+Acceso CMS mediante credenciales de Payload. El alta pública está limitada al administrador inicial de una instancia vacía, que debe aprovisionarse en privado.
 
 ### `users`
 

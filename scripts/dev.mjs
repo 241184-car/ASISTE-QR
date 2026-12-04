@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 const nextBin = require.resolve('next/dist/bin/next')
 
 const port = process.env.PORT || '3000'
-const hostname = process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0'
+const hostname = process.env.APP_HOST || '0.0.0.0'
 const env = { ...process.env }
 env.NODE_OPTIONS = `${env.NODE_OPTIONS || ''} --no-deprecation`.trim()
 

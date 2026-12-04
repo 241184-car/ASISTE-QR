@@ -1,5 +1,5 @@
 {
-  "name": "figma-make-app",
+  "name": "asiste-qr",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -17,11 +17,14 @@
     "payload": "node scripts/run.mjs payload"
   },
   "dependencies": {
-    "@payloadcms/figma": "1.0.0-beta.4",
+    "@next/env": "16.4.6",
+    "@payloadcms/db-postgres": "4.0.0-beta.11",
+    "@payloadcms/email-nodemailer": "4.0.0-beta.11",
     "@payloadcms/next": "4.0.0-beta.11",
     "@payloadcms/plugin-cloud-storage": "4.0.0-beta.11",
     "@payloadcms/plugin-mcp": "4.0.0-beta.11",
     "@payloadcms/richtext-lexical": "4.0.0-beta.11",
+    "@payloadcms/storage-s3": "4.0.0-beta.11",
     "@payloadcms/translations": "4.0.0-beta.11",
     "@payloadcms/ui": "4.0.0-beta.11",
     "graphql": "^16.8.1",

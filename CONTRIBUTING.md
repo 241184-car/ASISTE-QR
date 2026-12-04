@@ -11,7 +11,7 @@ código, flujo de trabajo y verificaciones para evitar incompatibilidades.
 
 - Backend, base de datos y modelo de datos (Payload).
 - API, autenticación, autorización y seguridad.
-- Integración con Figma Cloud.
+- PostgreSQL en Supabase y almacenamiento S3 opcional.
 - Servicios (`src/backend/services/`), colecciones, access, jobs y validaciones.
 - Revisión final de contratos (`src/shared/`).
 
@@ -44,9 +44,9 @@ pnpm dev
 ```
 
 - Node `^24.22.3 || >=26.13.1`, pnpm `^9–^12`.
-- Copia `.env.example` a `.env.local` solo si tienes los valores de Figma Cloud.
+- Copia `.env.example` a `.env.local` y configura los valores en privado.
 - Nunca subas `.env.local`.
-- El backend local requiere `FIGMA_EID` o la preview de Figma Make.
+- El backend requiere PostgreSQL. Consulta [MIGRACION.md](MIGRACION.md).
 
 ---
 
@@ -85,7 +85,7 @@ Reglas:
 - No reescribir historia compartida.
 - Un PR = un tema.
 - No subir secretos, capturas con credenciales ni `.env.local`.
-- No publicar en Figma Make sin autorización.
+- Verifica migraciones y respaldos antes de publicar.
 
 ---
 

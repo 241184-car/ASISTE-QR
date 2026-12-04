@@ -214,7 +214,7 @@ export async function startDemoSession(input: {
   }
 }
 
-export async function rotateQrToken(sessionId: string): Promise<RotateResult> {
+export async function rotateQrToken(sessionId: string, force = true): Promise<RotateResult> {
   const user = await requireStaff()
   if (!user) return { ok: false, message: 'No autorizado para renovar el QR.' }
   if (typeof sessionId !== 'string' || !sessionId) {
@@ -248,6 +248,16 @@ export async function rotateQrToken(sessionId: string): Promise<RotateResult> {
         and: [{ session: { equals: sessionId } }, { active: { equals: true } }],
       },
     })
+    const current = activeTokens.docs.find((entry) => new Date(entry.expiresAt) > now)
+    if (force !== true && current) {
+      return {
+        ok: true,
+        token: current.token,
+        expiresAt: current.expiresAt,
+        message: 'Código QR vigente.',
+      }
+    }
+
     for (const active of activeTokens.docs) {
       await payload.update({
         collection: 'codigos-qr',
@@ -266,7 +276,7 @@ export async function rotateQrToken(sessionId: string): Promise<RotateResult> {
       overrideAccess: true,
       data: {
         actor: user.id,
-        action: 'QR_RENOVADO_MANUALMENTE',
+        action: force === true ? 'QR_RENOVADO_MANUALMENTE' : 'QR_RENOVADO_AUTOMATICAMENTE',
         resource: 'sesiones',
         resourceId: sessionId,
       },

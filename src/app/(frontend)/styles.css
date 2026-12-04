@@ -37,11 +37,11 @@
   }
 }
 
-.figma-custom-code-fragment {
+.site-custom-code-fragment {
   display: contents;
 }
 
-.figma-bypass-link {
+.site-bypass-link {
   position: fixed;
   top: 8px;
   left: 8px;
@@ -57,6 +57,6 @@
   text-decoration: none;
 }
 
-.figma-bypass-link:focus {
+.site-bypass-link:focus {
   transform: translateY(0);
 }

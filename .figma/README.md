@@ -1,3 +1,5 @@
+> Archivos históricos de Figma Make. El arranque, la compilación y el despliegue de ASISTE QR usan los scripts de `package.json`. Conserva esta carpeta como referencia del entorno anterior para recuperar datos si existen.
+
 # Figma Make and Code Layers files
 
 This directory contains scripts, configuration, and generated files that Figma

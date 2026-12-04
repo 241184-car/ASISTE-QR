@@ -1,3 +1,11 @@
+# ASISTE QR
+
+El entorno vigente usa Next.js, Payload 4 y PostgreSQL en Supabase, con Storage S3 opcional. Figma Cloud es el origen histórico para recuperar datos autorizados. Consulta [MIGRACION.md](MIGRACION.md) para la configuración y el procedimiento de migración.
+
+Verifica la entrega independiente con `pnpm verify`, `pnpm build` y `pnpm start`. Mantén las migraciones en `src/migrations`, los UUID y la separación de cuentas CMS y de aplicación. Regenera el mapa y los tipos a través de Payload. Consulta la documentación disponible de Payload y de la versión instalada de Next.js para cambios de infraestructura.
+
+Las instrucciones de Figma Make a continuación corresponden al entorno histórico. Conserva las reglas de validación, permisos y seguridad de los datos en el entorno vigente.
+
 # figma-make-app
 
 React + Next.js + Payload + Tailwind CSS project running inside Figma Make.

@@ -3,8 +3,27 @@ import { adminOnly, appUserOrAdmin, isAppAdmin, isCmsAdmin } from '@/backend/acc
 
 export const Users: CollectionConfig = {
   slug: 'users',
+  endpoints: [
+    {
+      path: '/first-register',
+      method: 'post',
+      handler: () => new Response(null, { status: 403 }),
+    },
+  ],
   auth: {
     tokenExpiration: 60 * 60 * 8,
+    forgotPassword: {
+      generateEmailHTML: ({ token, req } = {}) => {
+        const serverURL = req?.payload.config.serverURL
+        if (!serverURL || !token) return ''
+        const url = new URL('/recuperar/' + encodeURIComponent(token), serverURL)
+        return (
+          '<p>Para recuperar tu acceso a ASISTE QR, abre este enlace:</p><a href="' +
+          url.href +
+          '">Restablecer contraseña</a>'
+        )
+      },
+    },
     maxLoginAttempts: 8,
     lockTime: 15 * 60 * 1000,
     // The managed preview currently resolves independent app JWTs more reliably

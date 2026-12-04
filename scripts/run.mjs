@@ -4,6 +4,8 @@
 // its Node deprecation warning); unknown commands still fall back to PATH.
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import nextEnv from '@next/env'
 
 const require = createRequire(import.meta.url)
 const [command, ...args] = process.argv.slice(2)
@@ -15,7 +17,7 @@ if (!command) {
 
 const binaries = {
   next: () => require.resolve('next/dist/bin/next'),
-  payload: () => require.resolve('payload/bin.js'),
+  payload: () => resolve('node_modules/payload/bin.js'),
 }
 
 let entryPoint = null
@@ -25,7 +27,9 @@ try {
   entryPoint = null
 }
 
+if (command === 'payload') nextEnv.loadEnvConfig(process.cwd())
 const env = { ...process.env }
+if (command === 'payload') env.PAYLOAD_CONFIG_PATH ||= 'src/payload.config.ts'
 env.NODE_OPTIONS = `${env.NODE_OPTIONS || ''} --no-deprecation`.trim()
 
 const child = entryPoint

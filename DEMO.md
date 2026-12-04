@@ -6,117 +6,13 @@ dinámicos para aulas y eventos universitarios.
 - **Institución:** Universidad Nacional Micaela Bastidas de Apurímac (UNAMBA)
 - **Facultad:** Ingeniería
 - **Escuela:** Ingeniería Informática y de Sistemas
-- **Stack:** Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · Payload CMS 4 · Figma Cloud
+- **Stack:** Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · Payload CMS 4 · PostgreSQL en Supabase
 
 ---
 
-## 1. Diagnóstico rápido
+## Preparación del entorno
 
-El código de la aplicación compila y las pruebas unitarias pasan. El único
-bloqueo para ejecutar **localmente** es la conexión al backend administrado por
-Figma Cloud: este checkout no tiene `.env` ni `FIGMA_EID`, y
-`.figma/make/payload.json` está vacío (`{}`). Sin ese dato, Payload lanza:
-
-```text
-FigmaEnvironmentError: Environment ID could not be resolved.
-Set FIGMA_EID or initialize the project.
-```
-
-Ese error es de **infraestructura de Figma Cloud**, no del código de ASISTE QR.
-No se inventaron credenciales ni se reemplazó el backend por datos estáticos.
-
-La aplicación sí arranca y `/login` responde `200`. Las rutas que consultan
-Payload (login real, `/panel` autenticado, `/admin`) necesitan el backend
-conectado.
-
----
-
-## 2. Requisitos
-
-| Herramienta | Versión esperada                   | Estado detectado                            |
-| ----------- | ---------------------------------- | ------------------------------------------- |
-| Node.js     | `^24.22.3` o `>=26.13.1`           | `v24.16.0` (por debajo del rango declarado) |
-| pnpm        | `^9`, `^10`, `^11` o `^12`         | `12.11.2` (compatible)                      |
-| Backend     | Figma Cloud / Payload administrado | **No conectado en este checkout**           |
-
-### Actualizar Node.js (recomendado)
-
-```powershell
-# Opción A: con pnpm
-pnpm env use --global 24.22.3
-
-# Opción B: instalador oficial de Node.js 24 LTS
-# https://nodejs.org/
-```
-
-Después verifica:
-
-```powershell
-node -v
-pnpm -v
-```
-
-> No se bajó artificialmente el rango de `engines.node`. El proyecto declara
-> `^24.22.3 || >=26.13.1` y se mantiene así.
-
----
-
-## 3. Instalación local (Windows PowerShell)
-
-```powershell
-cd "C:\Users\USUARIO\OneDrive\Documentos\1.UNAMBA\SEMESTRE 26-2\03_AIS63_Gerencia_de_Proyectos_TI\PROYECTOFINAL"
-
-pnpm install --frozen-lockfile
-```
-
-El archivo `.npmrc` desactiva solo la política de antigüedad de pnpm 12 para el
-paquete fijado en el lockfile (`lucide-react@1.87.0`). El lockfile sigue siendo
-la fuente de verdad. `pnpm-workspace.yaml` declara `allowBuilds` para que
-`esbuild` ejecute su `postinstall` (binario nativo que usa Payload).
-
-Verificado en este entorno: `pnpm install --frozen-lockfile` termina con código
-`0`. Si en otra máquina pnpm vuelve a pedir aprobación:
-
-```powershell
-pnpm approve-builds --all
-```
-
----
-
-## 4. Conectar el backend de Figma Cloud
-
-La base de datos, el almacenamiento y `PAYLOAD_SECRET` son propiedad de Figma
-Cloud. **No los inventes ni los pegues en el chat.**
-
-1. Abre el proyecto en Figma Make.
-2. Conecta/abre el recurso Payload del proyecto (CMS).
-3. Copia los valores de conexión que entrega la plataforma a un `.env.local`
-   local (nunca lo subas al repositorio):
-
-```powershell
-Copy-Item .env.example .env.local
-notepad .env.local
-```
-
-Variables mínimas para desarrollo local:
-
-```dotenv
-FIGMA_EID=...                 # o FIGMA_PROJECT_ID + FIGMA_ENVIRONMENT_NAME
-FIGMA_PROJECT_ID=...
-FIGMA_ENVIRONMENT_NAME=...
-FIGMA_CONTENT_API_CONTENT_SYSTEM_ID=...
-FIGMA_CONTENT_API_URL=...
-FIGMA_PUBLIC_URL=http://localhost:3000
-NEXT_PUBLIC_SITE_URL=http://localhost:3000
-```
-
-> `FIGMA_CONTENT_API_ACCESS_KEY` y `PAYLOAD_SECRET` son secretos de plataforma.
-> No se documentan valores ni se versionan.
-
-Si no tienes estos valores, la demostración debe hacerse en la **preview de
-Figma Make**, donde el backend ya está inyectado por la plataforma.
-
----
+Instala las dependencias y configura PostgreSQL según [MIGRACION.md](MIGRACION.md). Ejecuta `pnpm payload migrate` antes de crear cuentas o cargar datos demo.
 
 ## 5. Comandos exactos
 
@@ -146,7 +42,7 @@ http://localhost:3000
 ```
 
 `pnpm dev` usa `scripts/dev.mjs` y respeta `PORT` (por defecto `3000`) y
-`FIGMA_DEV_SERVER_HOST` (por defecto `0.0.0.0`). Ya no depende de la sintaxis
+`APP_HOST` (por defecto `0.0.0.0`). Ya no depende de la sintaxis
 POSIX `${VAR:-default}`, que fallaba en PowerShell.
 
 ---
@@ -155,11 +51,11 @@ POSIX `${VAR:-default}`, que fallaba en PowerShell.
 
 ### Primera cuenta administradora
 
-La colección `admins` es exclusiva del panel CMS y usa el acceso de Figma.
+La colección `admins` es exclusiva del panel CMS y usa credenciales de Payload.
 Para crear la primera cuenta de la **aplicación** (`users` con rol
 `administrador`):
 
-1. Entra a `/admin` con tu acceso de Figma.
+1. Entra a `/admin`. Si el esquema es nuevo, crea primero la cuenta CMS mientras la instancia tiene acceso restringido.
 2. En **Seguridad → Users**, crea un usuario con rol `Administrador general`,
    estado `Activo` y una contraseña.
 3. Inicia sesión en `/login` con ese usuario.
@@ -293,57 +189,14 @@ vive en el servicio y conserva exactamente las mismas reglas y mensajes.
 
 ---
 
-## 10. Resultados de verificación
+## 10. Verificación
 
-Ejecutado en este entorno:
-
-```text
-pnpm typecheck  → OK (sin errores)
-pnpm test       → 12 pruebas, 12 aprobadas, 0 fallidas
-pnpm verify     → OK (typecheck + test)
-pnpm dev        → Next.js 16.4.6 en http://localhost:3000
-GET /           → 307 (redirige a /login)
-GET /login      → 200
-GET /panel      → 307 (redirige a /login sin sesión)
-```
-
-Pendiente por infraestructura:
-
-```text
-GET /admin      → 500 (FigmaEnvironmentError: falta FIGMA_EID)
-Login real      → requiere backend Figma Cloud conectado
-pnpm build      → se detiene en `payload build` con el mismo error de FIGMA_EID
-```
-
-`pnpm format:check` todavía reporta archivos preexistentes que ya estaban fuera
-del formato (incluye `.figma/make/*.json`, `src/app/(payload)/admin/importMap.js`
-y componentes que no se tocaron en esta revisión). Los archivos modificados y
-creados aquí sí pasan la verificación de formato.
-
----
-
-## 11. Limitaciones conocidas
-
-1. **Sin backend Figma Cloud no hay login ni datos.** Es una dependencia de
-   plataforma, no un fallo del código. Conecta el proyecto en Figma Make o
-   proporciona `FIGMA_EID`/`FIGMA_PROJECT_ID` en `.env.local`.
-2. **Node 24.16.0** está por debajo de `^24.22.3`. Typecheck y pruebas pasan,
-   pero actualiza a `24.22.3` para cumplir el rango declarado.
-3. **Lectura automática de QR:** `BarcodeDetector` está disponible en
-   Chrome/Edge. En otros navegadores usa el ingreso manual del token.
-4. **Cron automático en desarrollo:** desactivado a propósito. Usa
-   **Ejecutar recuperación ahora** o el panel QR.
-5. **`next.config.ts` ignora errores de TypeScript en el build** por la
-   configuración de la plataforma. Por eso existe `pnpm typecheck` como
-   verificación real.
-6. **La contraseña DEMO es pública.** No usar en producción.
-
----
+Ejecuta `pnpm verify` y sigue las pruebas de [MIGRACION.md](MIGRACION.md).
 
 ## 12. Seguridad
 
 - No subas `.env`, `.env.local` ni secretos al repositorio.
-- No pegues `PAYLOAD_SECRET`, `FIGMA_CONTENT_API_ACCESS_KEY` ni tokens en el
+- No pegues `PAYLOAD_SECRET`, `DATABASE_URL` ni tokens en el
   chat, capturas o documentación.
 - El token QR se valida solo en el servidor y expira en segundos.
 - Un docente solo puede operar sesiones de sus propios cursos.
@@ -356,10 +209,9 @@ creados aquí sí pasan la verificación de formato.
 
 ## 13. Solución de problemas
 
-### `Environment ID could not be resolved`
+### Fallo de conexión a PostgreSQL
 
-Falta la conexión con Figma Cloud. Revisa `.env.local` y conecta el recurso
-Payload en Figma Make. No ejecutes `@payloadcms/figma init` sin autorización.
+Revisa `.env.local`, el estado del proyecto de Supabase, la conectividad y TLS.
 
 ### `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`
 

@@ -15,7 +15,7 @@ src/backend/
 └── validations/     # validación de entradas
 ```
 
-`src/payload.config.ts` solo compone la configuración de Figma Cloud con los
+`src/payload.config.ts` solo compone la configuración de PostgreSQL y Storage con los
 registros de `backend/config`. No contiene lógica de dominio.
 
 ---
@@ -26,7 +26,7 @@ registros de `backend/config`. No contiene lógica de dominio.
 
 | Slug                       | Rol        | Notas                                                                              |
 | -------------------------- | ---------- | ---------------------------------------------------------------------------------- |
-| `admins`                   | CMS        | Solo Figma/Payload Admin. `create: () => false`; el resto solo lo ve un admin CMS. |
+| `admins`                   | CMS        | Cuentas locales de Payload, administradas por el CMS. |
 | `users`                    | Aplicación | Cuentas de la app. `role`: administrador/docente/estudiante.                       |
 | `media`, `folders`, `tags` | Plataforma | Subidas y organización de archivos.                                                |
 
@@ -110,7 +110,7 @@ Reglas clave:
 Flujo de recuperación: `forgotPasswordAction` llama a
 `payload.forgotPassword({ collection: 'users' })` y responde siempre igual para
 evitar enumeración de cuentas. El envío real de correo depende del proveedor
-configurado en Payload/Figma Cloud.
+configurado en Payload.
 
 ---
 

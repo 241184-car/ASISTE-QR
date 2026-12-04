@@ -22,3 +22,6 @@ logs/
 # beside it.
 /.plugins/
 /.opencode-skills/
+
+# Archivos persistidos por Payload cuando S3 está deshabilitado.
+/media/
