@@ -1,10 +1,10 @@
 import RouteGuard from '@/modules/authentication/components/route-guard'
-import SessionSummary from '@/modules/authentication/components/session-summary'
+import PanelContent from '@/modules/admin/components/panel-content'
 
 export default function PanelPage() {
   return (
     <RouteGuard allow={['administrador', 'docente', 'estudiante']}>
-      <SessionSummary />
+      <PanelContent />
     </RouteGuard>
   )
 }

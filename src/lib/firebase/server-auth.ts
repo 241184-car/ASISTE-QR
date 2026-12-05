@@ -33,7 +33,10 @@ function readBearerToken(request: Request): string | null {
   return match?.[1]?.trim() || null
 }
 
-export async function verifyRequestActor(request: Request): Promise<ServerActor> {
+export async function verifyRequestActor(
+  request: Request,
+  { checkRevoked = false }: { checkRevoked?: boolean } = {},
+): Promise<ServerActor> {
   const token = readBearerToken(request)
   if (!token) {
     throw new HttpError(401, 'unauthenticated', 'Falta el token de sesión.')
@@ -41,7 +44,7 @@ export async function verifyRequestActor(request: Request): Promise<ServerActor>
 
   let decoded: DecodedIdToken
   try {
-    decoded = await getAdminAuth().verifyIdToken(token)
+    decoded = await getAdminAuth().verifyIdToken(token, checkRevoked)
   } catch {
     throw new HttpError(401, 'invalid-token', 'La sesión no es válida o expiró.')
   }

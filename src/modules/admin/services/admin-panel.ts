@@ -1,0 +1,283 @@
+import 'server-only'
+import { FieldPath, FieldValue } from 'firebase-admin/firestore'
+import { getAdminAuth, getAdminFirestore } from '@/lib/firebase/admin'
+import {
+  HttpError,
+  requireRoles,
+  requireVerifiedEmail,
+  verifyRequestActor,
+  type ServerActor,
+} from '@/lib/firebase/server-auth'
+import {
+  createCourse,
+  createNotification,
+  enrollStudent,
+  updateAttendanceSettings,
+} from '@/modules/academic/services/admin-commands'
+import {
+  mapAppUser,
+  mapAttendanceSettings,
+  mapCourse,
+  mapEnrollment,
+  mapNotification,
+  mapStudent,
+  mapTeacher,
+} from '@/modules/academic/services/mappers'
+import {
+  ATTENDANCE_SETTINGS_DOC,
+  COLLECTIONS,
+  SETTINGS_COLLECTION,
+} from '@/shared/models/collections'
+import { assertIdPart } from '@/shared/models/ids'
+import { isAccountStatus } from '@/shared/models/academic'
+import type { AdminPageData, AdminResource, AdminRow } from '../admin-data'
+
+export async function verifyPanelAdministrator(request: Request): Promise<ServerActor> {
+  const actor = await verifyRequestActor(request, { checkRevoked: true })
+  requireVerifiedEmail(actor)
+  requireRoles(actor, ['administrador'])
+
+  const account = await getAdminFirestore().collection(COLLECTIONS.users).doc(actor.uid).get()
+  if (account.get('status') !== 'activo') {
+    throw new HttpError(403, 'inactive-account', 'La cuenta administrativa debe estar activa.')
+  }
+  return actor
+}
+
+type RowMapper = (id: string, data: unknown) => AdminRow | null
+const rowMappers: Record<Exclude<AdminResource, 'settings'>, RowMapper> = {
+  users(id, data) {
+    const user = mapAppUser(id, data)
+    return (
+      user && { id, title: user.fullName, detail: user.email, status: user.status, role: user.role }
+    )
+  },
+  teachers(id, data) {
+    const teacher = mapTeacher(id, data)
+    return (
+      teacher && {
+        id,
+        title: teacher.fullName,
+        detail: teacher.code + ' · ' + teacher.department,
+        status: teacher.status,
+      }
+    )
+  },
+  students(id, data) {
+    const student = mapStudent(id, data)
+    return (
+      student && {
+        id,
+        title: student.fullName,
+        detail: student.code + ' · ' + student.program,
+        status: student.status,
+      }
+    )
+  },
+  courses(id, data) {
+    const course = mapCourse(id, data)
+    return (
+      course && {
+        id,
+        title: course.code + ' · ' + course.name,
+        detail: course.period + ' · Docente: ' + course.teacherUid,
+        status: course.status,
+      }
+    )
+  },
+  enrollments(id, data) {
+    const enrollment = mapEnrollment(id, data)
+    return (
+      enrollment && {
+        id,
+        title: 'Estudiante: ' + enrollment.studentId,
+        detail: 'Curso: ' + enrollment.courseId,
+        status: enrollment.status,
+      }
+    )
+  },
+  notifications(id, data) {
+    const notice = mapNotification(id, data)
+    return (
+      notice && {
+        id,
+        title: notice.title,
+        detail: notice.body + ' · Destinatario: ' + notice.userUid,
+        status: notice.read ? 'Leído' : 'Pendiente',
+      }
+    )
+  },
+}
+
+const PAGE_SIZE = 25
+
+export async function readAdminPage(
+  actor: ServerActor,
+  resource: AdminResource,
+  cursor?: string,
+): Promise<AdminPageData> {
+  requireRoles(actor, ['administrador'])
+  const db = getAdminFirestore()
+  if (resource === 'settings') {
+    const snapshot = await db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).get()
+    return { rows: [], nextCursor: null, settings: mapAttendanceSettings(snapshot.data()) }
+  }
+
+  let query = db
+    .collection(COLLECTIONS[resource])
+    .orderBy(FieldPath.documentId())
+    .limit(PAGE_SIZE + 1)
+  if (cursor) query = query.startAfter(cursor)
+  const snapshot = await query.get()
+  const page = snapshot.docs.slice(0, PAGE_SIZE)
+  return {
+    rows: page.flatMap((document) => {
+      const row = rowMappers[resource](document.id, document.data())
+      return row ? [row] : []
+    }),
+    nextCursor: snapshot.docs.length > PAGE_SIZE ? page.at(-1)!.id : null,
+  }
+}
+
+function invalid(message: string): never {
+  throw new HttpError(400, 'invalid-argument', message)
+}
+
+function text(data: Record<string, unknown>, key: string, max: number, optional = false): string {
+  const value = data[key]
+  if (optional && value === undefined) return ''
+  if (typeof value !== 'string' || value.trim().length > max || (!optional && !value.trim())) {
+    return invalid('Revisa el campo ' + key + '.')
+  }
+  return value.trim()
+}
+
+function id(data: Record<string, unknown>, key: string): string {
+  try {
+    return assertIdPart(text(data, key, 128), key)
+  } catch {
+    return invalid('Identificador inválido para ' + key + '.')
+  }
+}
+
+function number(data: Record<string, unknown>, key: string): number {
+  const value = data[key]
+  if (typeof value !== 'number' || !Number.isInteger(value))
+    return invalid('Revisa el campo ' + key + '.')
+  return value
+}
+
+async function saveAcademicProfile(actor: ServerActor, data: Record<string, unknown>) {
+  const uid = id(data, 'uid')
+  const code = text(data, 'code', 40)
+  const area = text(data, 'area', 120)
+  const kind = data.kind
+  if (kind !== 'teachers' && kind !== 'students') return invalid('El tipo de perfil no es válido.')
+
+  const account = await getAdminAuth()
+    .getUser(uid)
+    .catch((error: unknown) => {
+      if ((error as { code?: string }).code === 'auth/user-not-found') {
+        throw new HttpError(404, 'not-found', 'La cuenta no existe en Authentication.')
+      }
+      throw error
+    })
+  const claim = account.customClaims?.role
+  const role = kind === 'teachers' ? 'docente' : 'estudiante'
+  if (account.disabled || (claim !== role && !(claim === undefined && role === 'estudiante'))) {
+    throw new HttpError(
+      409,
+      'account-role-mismatch',
+      'La cuenta debe estar habilitada y tener el rol del perfil.',
+    )
+  }
+
+  const db = getAdminFirestore()
+  const userRef = db.collection(COLLECTIONS.users).doc(uid)
+  const profileRef = db.collection(COLLECTIONS[kind]).doc(uid)
+  await db.runTransaction(async (transaction) => {
+    const [user, profile] = await transaction.getAll(userRef, profileRef)
+    const status = user.get('status')
+    const fullName = user.get('fullName')
+    if (
+      !user.exists ||
+      user.get('role') !== role ||
+      !isAccountStatus(status) ||
+      typeof fullName !== 'string' ||
+      !account.email
+    ) {
+      throw new HttpError(
+        409,
+        'invalid-account',
+        'La cuenta necesita un perfil de aplicación válido y del mismo rol.',
+      )
+    }
+    transaction.set(
+      profileRef,
+      {
+        uid,
+        code,
+        fullName,
+        email: account.email,
+        status,
+        [kind === 'teachers' ? 'department' : 'program']: area,
+        updatedAt: FieldValue.serverTimestamp(),
+        ...(!profile.exists && { createdAt: FieldValue.serverTimestamp(), legacyId: null }),
+        updatedBy: actor.uid,
+      },
+      { merge: true },
+    )
+  })
+}
+
+export async function runAdminPanelCommand(
+  actor: ServerActor,
+  data: Record<string, unknown>,
+): Promise<string> {
+  requireRoles(actor, ['administrador'])
+  switch (data.operation) {
+    case 'profile':
+      await saveAcademicProfile(actor, data)
+      return 'Perfil académico guardado.'
+    case 'course':
+      await createCourse(actor, {
+        courseId: id(data, 'requestId'),
+        code: text(data, 'code', 40),
+        name: text(data, 'name', 160),
+        period: text(data, 'period', 20),
+        cycle: text(data, 'cycle', 20, true),
+        section: text(data, 'section', 20, true),
+        teacherUid: id(data, 'teacherUid'),
+      })
+      return 'Curso creado.'
+    case 'enrollment': {
+      const result = await enrollStudent(actor, {
+        courseId: id(data, 'courseId'),
+        studentId: id(data, 'studentId'),
+      })
+      if (result.reactivated) return 'Matrícula reactivada.'
+      return result.created ? 'Estudiante matriculado.' : 'La matrícula ya está activa.'
+    }
+    case 'notification': {
+      const userUid = id(data, 'userUid')
+      const user = await getAdminFirestore().collection(COLLECTIONS.users).doc(userUid).get()
+      if (!user.exists) throw new HttpError(404, 'not-found', 'El destinatario no existe.')
+      await createNotification(actor, {
+        userUid,
+        title: text(data, 'title', 120),
+        body: text(data, 'body', 2000),
+        notificationId: id(data, 'requestId'),
+      })
+      return 'Aviso enviado a la bandeja del usuario.'
+    }
+    case 'settings':
+      await updateAttendanceSettings(actor, {
+        presentMinutes: number(data, 'presentMinutes'),
+        lateMinutes: number(data, 'lateMinutes'),
+        qrWindowSeconds: number(data, 'qrWindowSeconds'),
+      })
+      return 'Ajustes guardados.'
+    default:
+      return invalid('La operación solicitada no existe.')
+  }
+}

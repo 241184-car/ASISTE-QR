@@ -124,29 +124,34 @@ export async function createCourse(
 
   const teacher = await db.collection(COLLECTIONS.teachers).doc(teacherUid).get()
   if (!teacher.exists) notFound('El docente no existe.')
+  if (teacher.get('status') !== 'activo') conflict('El docente debe estar activo.')
 
   const collection = db.collection(COLLECTIONS.courses)
   const ref = input.courseId
     ? collection.doc(assertIdPart(input.courseId, 'courseId'))
     : collection.doc()
 
+  const fields = {
+    code,
+    name,
+    period,
+    cycle: input.cycle?.trim() ?? '',
+    section: input.section?.trim() ?? '',
+    teacherUid,
+  }
   try {
     await ref.create({
-      code,
-      name,
-      period,
-      cycle: input.cycle?.trim() ?? '',
-      section: input.section?.trim() ?? '',
-      teacherUid,
+      ...fields,
       status: 'activo',
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     })
   } catch (error) {
-    if ((error as { code?: number | string }).code === 6) {
-      conflict('Ya existe un curso con ese identificador.')
+    if (!input.courseId || (error as { code?: number }).code !== 6) throw error
+    const existing = (await ref.get()).data()
+    if (!existing || Object.entries(fields).some(([key, value]) => existing[key] !== value)) {
+      conflict('Ya existe un curso distinto con ese identificador.')
     }
-    throw error
   }
 
   return { id: ref.id }
@@ -170,6 +175,7 @@ export async function enrollStudent(
   return db.runTransaction(async (transaction) => {
     const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
     if (!courseSnapshot.exists) notFound('El curso no existe.')
+    if (courseSnapshot.get('status') !== 'activo') conflict('El curso debe estar activo.')
     const teacherUid = courseSnapshot.data()?.teacherUid
     if (typeof teacherUid !== 'string' || !teacherUid) {
       notFound('El curso no tiene docente asignado.')
@@ -179,6 +185,7 @@ export async function enrollStudent(
       db.collection(COLLECTIONS.students).doc(studentId),
     )
     if (!studentSnapshot.exists) notFound('El estudiante no existe.')
+    if (studentSnapshot.get('status') !== 'activo') conflict('El estudiante debe estar activo.')
 
     const enrollmentRef = db.collection(COLLECTIONS.enrollments).doc(id)
     const enrollmentSnapshot = await transaction.get(enrollmentRef)
@@ -385,7 +392,13 @@ export async function markAttendance(
 
 export async function createNotification(
   actor: ServerActor,
-  input: { userUid: string; title: string; body: string; type?: NotificationType },
+  input: {
+    userUid: string
+    title: string
+    body: string
+    type?: NotificationType
+    notificationId?: string
+  },
 ): Promise<{ id: string }> {
   requireRoles(actor, ADMIN_ONLY)
 
@@ -396,15 +409,31 @@ export async function createNotification(
   if (!isNotificationType(type)) badRequest('El tipo de notificación no es válido.')
 
   const db = getAdminFirestore()
-  const ref = db.collection(COLLECTIONS.notifications).doc()
-  await ref.create({
-    userUid,
-    title,
-    body,
-    type,
-    read: false,
-    createdAt: FieldValue.serverTimestamp(),
-  })
+  const collection = db.collection(COLLECTIONS.notifications)
+  const ref = input.notificationId
+    ? collection.doc(assertIdPart(input.notificationId, 'notificationId'))
+    : collection.doc()
+  try {
+    await ref.create({
+      userUid,
+      title,
+      body,
+      type,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    })
+  } catch (error) {
+    if (!input.notificationId || (error as { code?: number }).code !== 6) throw error
+    const existing = (await ref.get()).data()
+    if (
+      existing?.userUid !== userUid ||
+      existing.title !== title ||
+      existing.body !== body ||
+      existing.type !== type
+    ) {
+      conflict('El identificador del aviso ya está en uso.')
+    }
+  }
 
   return { id: ref.id }
 }
