@@ -157,6 +157,14 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------------
+    // Límite de intentos del escaneo QR. Solo lo usa el Admin SDK en servidor;
+    // el cliente nunca puede leer ni escribir estos contadores.
+    // ---------------------------------------------------------------------
+    match /qrRateLimits/{uid} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------------------
     // Configuración académica (solo lectura desde el cliente)
     // ---------------------------------------------------------------------
     match /settings/{settingId} {
