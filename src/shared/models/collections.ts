@@ -8,6 +8,7 @@ export const COLLECTIONS = {
   sessions: 'sessions',
   attendance: 'attendance',
   notifications: 'notifications',
+  qrRateLimits: 'qrRateLimits',
 } as const
 
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS]
