@@ -18,6 +18,16 @@ En la Fase 3, `/panel` presenta un panel funcional según el rol. Los administra
 
 En la Fase 4 el docente propietario emite tokens QR desde `/api/attendance/qr/token`. El token tiene el formato `AQ1.<franjaBase36>.<sesión>.<HMAC>` y se firma con HMAC-SHA256 por franjas fijas de 30 segundos; `QR_TOKEN_SECRET` existe solo en el servidor y en emuladores se usa un secreto de desarrollo independiente. El estudiante escanea desde `/api/attendance/qr/scan`: el servidor deriva `studentId` de `actor.uid`, verifica la firma, la franja actual, la sesión activa, el curso, la matrícula y la ventana de puntualidad, y escribe la asistencia en una transacción con ID determinista. El GPS es complementario (`advisory`) salvo que una sesión configure `location.mode = "enforce"`. La vista docente muestra el QR renovable y las asistencias en tiempo real mediante un listener de Firestore con sondeo de respaldo.
 
+En la etapa 5B, los contratos de `src/shared/models/scheduling.ts` y sus
+mappers permiten persistir versiones de horarios, calendario, excepciones y
+auditoría. `POST /api/academic/scheduling` acepta estas mutaciones solo después
+de verificar el token, correo, rol y titularidad del curso; las Security Rules
+deniegan lectura y escritura directa de esas colecciones. Los horarios vigentes
+se adaptan como versión 1 sin migración masiva, y las nuevas versiones,
+excepciones y cambios de calendario quedan limitados a fechas futuras. La
+transacción no reescribe sesiones ni asistencias. Esta etapa todavía no conecta
+el resolvedor a los paneles ni prepara sesiones o ausencias automáticamente.
+
 ## Reglas académicas
 
 - La ventana se calcula desde el inicio de la sesión en `America/Lima`. Con los valores predeterminados, los primeros 10 minutos son presente, los 10 siguientes tardanza y el registro cierra al minuto 20. El token QR tiene una vigencia fija de 30 segundos y solo se acepta la franja actual.
@@ -28,4 +38,10 @@ En la Fase 4 el docente propietario emite tokens QR desde `/api/attendance/qr/to
 
 ## Integración prevista
 
-Authentication verificará la identidad. Firestore guardará los datos. Storage custodiará archivos privados. Las operaciones sensibles se validarán en Cloud Functions con identidad, rol, curso o recurso asignado y App Check cuando corresponda. El [modelo de datos](DATABASE.md) y la [configuración Firebase](FIREBASE.md) documentan esa transición.
+Authentication verifica la identidad. Firestore guarda los datos. Storage
+custodiará archivos privados. Las operaciones sensibles se validan en Route
+Handlers de Next.js con identidad, rol y ámbito explícitos; Cloud Functions y
+Cloud Scheduler no se despliegan en la configuración inicial Spark. La
+automatización desatendida requerirá aprobar un invocador programado externo.
+El [modelo de datos](DATABASE.md) y la [configuración Firebase](FIREBASE.md)
+documentan esa transición.

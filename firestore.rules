@@ -114,6 +114,24 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // El motor de horarios persiste versiones, calendario, excepciones y
+    // auditoría solo mediante Route Handlers con Admin SDK.
+    match /scheduleVersions/{versionId} {
+      allow read, write: if false;
+    }
+
+    match /academicCalendar/{entryId} {
+      allow read, write: if false;
+    }
+
+    match /scheduleExceptions/{exceptionId} {
+      allow read, write: if false;
+    }
+
+    match /scheduleAudit/{auditId} {
+      allow read, write: if false;
+    }
+
     match /sessions/{sessionId} {
       allow read: if signedIn();
       allow write: if false;

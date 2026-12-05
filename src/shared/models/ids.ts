@@ -27,6 +27,17 @@ export function sessionDocId(scheduleId: string, dateKey: string): string {
   return `${assertIdPart(scheduleId, 'scheduleId')}_${assertDateKey(dateKey)}`
 }
 
+export function scheduleVersionDocId(scheduleId: string, version: number): string {
+  if (!Number.isSafeInteger(version) || version < 1) {
+    throw new Error('La versión del horario debe ser un entero positivo.')
+  }
+  return `${assertIdPart(scheduleId, 'scheduleId')}_v${version}`
+}
+
+export function scheduleExceptionDocId(scheduleId: string, dateKey: string): string {
+  return `${assertIdPart(scheduleId, 'scheduleId')}_${assertDateKey(dateKey)}`
+}
+
 export function attendanceDocId(sessionId: string, studentId: string): string {
   return `${assertIdPart(sessionId, 'sessionId')}_${assertIdPart(studentId, 'studentId')}`
 }

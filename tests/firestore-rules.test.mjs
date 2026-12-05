@@ -5,7 +5,17 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing'
-import { doc, getDoc, getDocs, collection, query, where, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
+import {
+  doc,
+  getDoc,
+  getDocs,
+  collection,
+  query,
+  where,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore'
 
 const PROJECT_ID = 'demo-asiste-qr'
 
@@ -409,6 +419,25 @@ test('un anónimo no puede leer el catálogo', async () => {
 test('el estudiante no puede escribir cursos ni sesiones', async () => {
   await assertFails(updateDoc(doc(studentDb(), 'courses', COURSE), { name: 'Curso alterado' }))
   await assertFails(updateDoc(doc(studentDb(), 'sessions', SESSION), { status: 'cerrada' }))
+})
+
+test('versiones, calendario, excepciones y auditoría solo se gestionan en servidor', async () => {
+  const paths = [
+    ['scheduleVersions', `${SCHEDULE}_v2`],
+    ['academicCalendar', 'feriado-2027-01-01'],
+    ['scheduleExceptions', `${SCHEDULE}_2027-01-04`],
+    ['scheduleAudit', `${SCHEDULE}_v2`],
+  ]
+
+  for (const [collectionName, id] of paths) {
+    await assertFails(getDoc(doc(teacherDb(), collectionName, id)))
+    await assertFails(
+      setDoc(doc(adminDb(), collectionName, id), {
+        scheduleId: SCHEDULE,
+        dateKey: '2027-01-04',
+      }),
+    )
+  }
 })
 
 // ---------------------------------------------------------------------------

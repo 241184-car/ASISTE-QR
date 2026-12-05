@@ -72,9 +72,10 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
   claim `role`; nunca de datos enviados por el cliente.
 - `src/modules/academic/services/admin-commands.ts` concentra las mutaciones
   privilegiadas con transacciones y verificación explícita de rol y ámbito.
-- `firestore.rules` cubre las diez colecciones: lectura acotada por rol y
+- `firestore.rules` cubre las colecciones: lectura acotada por rol y
   relación académica, escritura del cliente denegada en catálogo, matrículas,
-  sesiones, asistencia y contadores de límite QR.
+  sesiones, asistencia, contadores QR, versiones de horario, calendario,
+  excepciones y auditoría.
 - `firestore.indexes.json` declara los índices de las consultas implementadas.
 - `GET /api/session` devuelve la identidad verificada y el rol del token.
 
@@ -94,11 +95,28 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
   la asistencia con el índice `attendance(teacherUid, sessionId, markedAt)`. Si el
   listener falla, el panel sondea cada 15 segundos.
 
+## Etapa 5B: persistencia del motor de horarios
+
+- `scheduleVersions`, `academicCalendar`, `scheduleExceptions` y `scheduleAudit`
+  se escriben exclusivamente desde `POST /api/academic/scheduling` con Admin
+  SDK. Las Security Rules niegan tanto lectura como escritura del cliente.
+- El docente solo puede versionar horarios o crear excepciones de sus cursos;
+  el administrador puede hacerlo para cualquier curso y es el único que modifica
+  el calendario académico. Cada operación valida cuenta activa, rol, fechas y
+  datos del curso dentro del servidor.
+- La primera versión de un horario legado se adapta desde su documento actual.
+  Al añadir una versión, la transacción conserva el snapshot anterior, limita su
+  vigencia y registra actor y motivo. No hay migración de producción ni cambios
+  a los IDs históricos de sesiones y asistencias.
+- Las mutaciones afectan únicamente fechas futuras y rechazan cambios cuando ya
+  existe una sesión materializada. Esta etapa no conecta los contratos a los
+  paneles ni genera sesiones o ausencias.
+
 ### Verificación local (sin costo)
 
 ```bash
-pnpm test:rules    # 32 pruebas de Security Rules en el emulador
-pnpm test:server   # 10 pruebas de operaciones privilegiadas en el emulador
+pnpm test:rules    # 33 pruebas de Security Rules en el emulador
+pnpm test:server   # operaciones académicas y de horarios en el emulador
 pnpm test:qr       # 12 pruebas del token y escaneo con emuladores
 pnpm emulators:demo # siembra datos DEMO y custom claims (solo demo-*)
 ```

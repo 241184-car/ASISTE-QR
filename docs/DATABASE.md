@@ -4,19 +4,23 @@ Implementado en la Fase 2. Los tipos viven en `src/shared/models/` y la capa de 
 
 ## Colecciones
 
-| Ruta                                 | Campos principales                                                                                          | Notas                                               |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `users/{uid}`                        | `uid`, `fullName`, `email`, `role`, `status`, `emailVerified`, `legacyId`, `createdAt`, `updatedAt`         | Perfil de aplicación. **Nunca guarda contraseñas.** |
-| `students/{uid}`                     | `uid`, `code`, `fullName`, `email`, `program`, `status`, `legacyId`                                         | Perfil académico. El ID es el UID de Auth.          |
-| `teachers/{uid}`                     | `uid`, `code`, `fullName`, `email`, `department`, `status`, `legacyId`                                      | Igual que `students`.                               |
-| `courses/{courseId}`                 | `code`, `name`, `period`, `cycle`, `section`, `teacherUid`, `status`                                        | Catálogo legible por usuarios autenticados.         |
-| `enrollments/{courseId}_{studentId}` | `courseId`, `studentId`, `teacherUid`, `status`, `enrolledAt`                                               | ID determinista → sin matrículas duplicadas.        |
-| `schedules/{scheduleId}`             | `courseId`, `dayOfWeek` (0=domingo), `startTime`, `endTime`, `classroom`, `validFrom`, `validTo`, `status`  |                                                     |
-| `sessions/{scheduleId}_{dateKey}`    | `courseId`, `scheduleId`, `teacherUid`, `dateKey`, `startsAt`, `closesAt`, `status`, `openedBy`, `closedAt`, `location?` | ID determinista → una sesión por horario y día. `location` es opcional. |
-| `attendance/{sessionId}_{studentId}` | `sessionId`, `courseId`, `studentId`, `teacherUid`, `status`, `origin`, `markedAt`, `validatedBy`, `qrVersion?`, `tokenSlot?`, `locationStatus?`, `locationAccuracyMeters?` | ID determinista → sin asistencias duplicadas. No guarda el token ni coordenadas exactas. |
-| `notifications/{notificationId}`     | `userUid`, `title`, `body`, `type`, `read`, `createdAt`                                                     | Privadas por usuario.                               |
-| `settings/attendance`                | `presentMinutes`, `lateMinutes`, `qrWindowSeconds`, `timezone`                                              | Solo lectura desde el cliente.                      |
-| `qrRateLimits/{uid}`                 | `windowStartedAt`, `count`, `updatedAt`                                                                     | Solo Admin SDK; limita intentos por estudiante.     |
+| Ruta                                        | Campos principales                                                                                                                                                          | Notas                                                                                        |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `users/{uid}`                               | `uid`, `fullName`, `email`, `role`, `status`, `emailVerified`, `legacyId`, `createdAt`, `updatedAt`                                                                         | Perfil de aplicación. **Nunca guarda contraseñas.**                                          |
+| `students/{uid}`                            | `uid`, `code`, `fullName`, `email`, `program`, `status`, `legacyId`                                                                                                         | Perfil académico. El ID es el UID de Auth.                                                   |
+| `teachers/{uid}`                            | `uid`, `code`, `fullName`, `email`, `department`, `status`, `legacyId`                                                                                                      | Igual que `students`.                                                                        |
+| `courses/{courseId}`                        | `code`, `name`, `period`, `cycle`, `section`, `teacherUid`, `status`                                                                                                        | Catálogo legible por usuarios autenticados.                                                  |
+| `enrollments/{courseId}_{studentId}`        | `courseId`, `studentId`, `teacherUid`, `status`, `enrolledAt`                                                                                                               | ID determinista → sin matrículas duplicadas.                                                 |
+| `schedules/{scheduleId}`                    | `courseId`, `dayOfWeek` (0=domingo), `startTime`, `endTime`, `classroom`, `validFrom`, `validTo`, `status`                                                                  | Documento legado y compatibilidad con los paneles actuales.                                  |
+| `scheduleVersions/{scheduleId}_v{version}`  | `scheduleId`, `version`, `courseId`, `teacherUid`, horas, vigencia y auditoría                                                                                              | Snapshots versionados; versión 1 se adapta de `schedules/{scheduleId}` sin migración masiva. |
+| `academicCalendar/{entryId}`                | `dateKey`, `kind`, `courseIds`, `reason`, `active`, autoría y timestamps                                                                                                    | `courseIds` vacío aplica a todos los cursos.                                                 |
+| `scheduleExceptions/{scheduleId}_{dateKey}` | `scheduleId`, `dateKey`, `type`, destino/horas opcionales, `reason`, autoría                                                                                                | ID determinista: una cancelación o reprogramación por horario y fecha original.              |
+| `scheduleAudit/{auditId}`                   | recurso, acción, actor, versiones/fechas afectadas, motivo y `createdAt`                                                                                                    | Solo Admin SDK; registra altas de versión, excepción y calendario.                           |
+| `sessions/{scheduleId}_{dateKey}`           | `courseId`, `scheduleId`, `teacherUid`, `dateKey`, `startsAt`, `closesAt`, `status`, `openedBy`, `closedAt`, `location?`                                                    | ID determinista → una sesión por horario y día. `location` es opcional.                      |
+| `attendance/{sessionId}_{studentId}`        | `sessionId`, `courseId`, `studentId`, `teacherUid`, `status`, `origin`, `markedAt`, `validatedBy`, `qrVersion?`, `tokenSlot?`, `locationStatus?`, `locationAccuracyMeters?` | ID determinista → sin asistencias duplicadas. No guarda el token ni coordenadas exactas.     |
+| `notifications/{notificationId}`            | `userUid`, `title`, `body`, `type`, `read`, `createdAt`                                                                                                                     | Privadas por usuario.                                                                        |
+| `settings/attendance`                       | `presentMinutes`, `lateMinutes`, `qrWindowSeconds`, `timezone`                                                                                                              | Solo lectura desde el cliente.                                                               |
+| `qrRateLimits/{uid}`                        | `windowStartedAt`, `count`, `updatedAt`                                                                                                                                     | Solo Admin SDK; limita intentos por estudiante.                                              |
 
 `teacherUid` se desnormaliza en matrículas, sesiones y asistencias para que las
 reglas de seguridad puedan autorizar consultas sin `get()` por documento.
@@ -31,6 +35,9 @@ reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 - Todas las escrituras de catálogo, matrículas, sesiones y asistencias están
   denegadas al cliente (`allow write: if false`) y se ejecutan en Route Handlers
   con Admin SDK.
+- Las versiones de horarios, calendario, excepciones y auditoría son inaccesibles
+  al cliente. `POST /api/academic/scheduling` valida identidad, correo, rol y
+  propiedad del curso antes de escribir.
 - El registro público solo puede crear `users/{uid}` con rol `estudiante` y el
   correo del token; no puede fijar roles ni `emailVerified`.
 - Un estudiante solo lee sus propias matrículas y asistencias. Un docente lee las
@@ -56,11 +63,34 @@ reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 El Admin SDK omite las Security Rules, por lo que cada función verifica el rol
 del actor y el ámbito del curso de forma explícita antes de escribir.
 
+## Persistencia del motor de horarios (etapa 5B)
+
+- `ScheduleVersionRecord`, `AcademicCalendarRecord`,
+  `ScheduleExceptionRecord` y `ScheduleAuditEntry` definen los contratos
+  tipados; los mappers rechazan IDs, fechas, horas y metadatos inconsistentes.
+- `prepareOccurrenceInputs()` adapta los documentos validados al contrato de
+  `occurrences.ts`; `validateOccurrenceInputs()` detecta versiones duplicadas
+  o solapadas, excepciones duplicadas, destinos reprogramados repetidos y
+  referencias a fechas sin horario vigente.
+- Los horarios existentes no se migran en lote. Se interpretan como versión 1;
+  al crear la versión 2, la transacción conserva una copia de ese horario,
+  limita su vigencia y registra la autoría del cambio.
+- Las versiones nuevas solo entran en vigor en fechas futuras. No se modifican
+  sesiones ni asistencias; las sesiones y asistencias históricas mantienen sus
+  IDs deterministas actuales.
+- El docente titular o un administrador puede versionar horarios y crear
+  excepciones. Solo un administrador puede añadir entradas al calendario. Las
+  operaciones son transaccionales, auditadas e idempotentes.
+- La etapa 5B no prepara sesiones automáticamente ni escribe ausencias. El
+  detalle docente existente sigue consultando los estados `presente`,
+  `tardanza`, `ausente` y `justificado` por `sessionId`.
+
 ## Índices
 
 `firestore.indexes.json` declara los índices compuestos de las consultas
 implementadas: cursos por docente, matrículas por estudiante/curso, horarios por
-curso, sesiones por curso y fecha, asistencias por sesión/estudiante/curso,
+curso, sesiones por curso y por horario/fecha, versiones y excepciones por horario,
+calendario por fecha, asistencias por sesión/estudiante/curso,
 asistencias por docente/sesión/fecha (listener en vivo del QR), notificaciones
 por usuario y fecha, usuarios por rol/estado y perfiles por estado.
 
@@ -69,6 +99,8 @@ por usuario y fecha, usuarios por rol/estado y perfiles por estado.
 - `pnpm emulators` inicia Auth (9099) y Firestore (8080) con el proyecto
   `demo-asiste-qr`.
 - `pnpm test:rules` ejecuta `tests/firestore-rules.test.mjs` en el emulador.
+- `pnpm test:server` prueba comandos académicos y persistencia de horarios con
+  el emulador; `pnpm test` ejecuta las pruebas puras de modelos y contratos.
 - `pnpm emulators:demo` siembra datos DEMO y asigna custom claims en el emulador
   de Auth. El script se niega a ejecutarse si el proyecto no empieza por `demo-`.
 
