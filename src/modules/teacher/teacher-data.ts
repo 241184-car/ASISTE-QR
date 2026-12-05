@@ -109,4 +109,10 @@ export type TeacherAttendanceRow = {
 export type TeacherActionResponse = {
   message: string
   sessionId?: string
+  preparation?: {
+    dateKey: string
+    created: number
+    existing: number
+    skipped: number
+  }
 }

@@ -13,7 +13,12 @@
 
 Las operaciones privilegiadas (validar QR, registrar asistencia, asignar roles, cerrar sesiones) se ejecutan en **Route Handlers o Server Actions de Next.js** con `firebase-admin`. Es equivalente funcional a Cloud Functions, mantiene la validación en servidor y no exige Blaze.
 
-La automatización programada usa un cron externo (cron-job.org) contra una ruta de Next.js con secreto compartido y escrituras idempotentes. No se usan triggers de Firestore.
+La preparación bajo demanda puede ejecutarse cuando una persona carga el panel
+docente o solicita un token QR. Eso no es ejecución desatendida: sin una
+solicitud, Next.js no despierta para procesar horarios. Una ejecución
+verdaderamente programada requiere un invocador externo autenticado y un
+despliegue de Next.js disponible. Cloud Scheduler y Cloud Functions no se usan
+en Spark, y este repositorio no configura ni promete un cron externo.
 
 ## Cloud Functions
 
@@ -126,11 +131,28 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
 - Es una integración de lectura: no crea sesiones, no genera ausencias y no lee
   ni escribe asistencias. Las reglas de Firestore no se modificaron.
 
+## Etapa 5D: preparación bajo demanda
+
+- La carga del panel docente envía `POST /api/teacher/panel` con la acción
+  `prepare-sessions`; la identidad y el ámbito se derivan en servidor del token
+  verificado. La petición no acepta curso, docente o fecha para autorizar.
+- Se resuelve la fecha actual de Lima y se preparan en transacciones solo
+  sesiones dentro de la ventana de preparación de 10 minutos. Las colisiones,
+  cancelaciones y horarios inactivos no producen documentos.
+- El ID determinista evita duplicados bajo reintentos y concurrencia. Los
+  registros manuales e históricos se dejan intactos; solo los automáticos
+  avanzan de `programada` a `activa` o `cerrada`.
+- El endpoint de token QR promueve una sesión automática cuando corresponde y
+  usa la hora del servidor para rechazar solicitudes antes del inicio o fuera
+  de la ventana. Esto habilita la emisión bajo demanda, no muestra por sí mismo
+  el QR en un kiosco ni lo renueva si nadie solicita el endpoint.
+- La generación automática de ausencias no forma parte de 5D.
+
 ### Verificación local (sin costo)
 
 ```bash
 pnpm test:rules    # 33 pruebas de Security Rules en el emulador
-pnpm test:server   # comandos y consulta del resolvedor con Firestore Emulator
+pnpm test:server   # comandos, resolvedor y sesiones con Firestore Emulator
 pnpm test:qr       # 12 pruebas del token y escaneo con emuladores
 pnpm emulators:demo # siembra datos DEMO y custom claims (solo demo-*)
 ```

@@ -287,9 +287,11 @@ export async function readOccurrencesForDate(
   actor: ServerActor,
   dateKey: string,
   requestedCourseId?: string,
+  now: Date = new Date(),
 ): Promise<DayOccurrences> {
   requireRoles(actor, READ_ROLES)
   if (!isDateKey(dateKey)) badRequest('La fecha debe ser válida y usar el formato YYYY-MM-DD.')
+  if (Number.isNaN(now.getTime())) badRequest('La hora de resolución no es válida.')
 
   const courses = await readCourses(actor, requestedCourseId)
   if (courses.length === 0) {
@@ -334,7 +336,7 @@ export async function readOccurrencesForDate(
       presentMinutes: settings.presentMinutes,
       lateMinutes: settings.lateMinutes,
     },
-    now: new Date(),
+    now,
     courseIds,
   })
   await applyPersistedSessionStatuses(day.occurrences)

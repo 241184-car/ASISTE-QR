@@ -36,6 +36,22 @@ function limaToday() {
   return { dateKey, weekday: new Date(`${dateKey}T12:00:00Z`).getUTCDay() }
 }
 
+function currentLimaScheduleTimes() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'America/Lima',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date())
+  const value = (type) => Number(parts.find((part) => part.type === type)?.value)
+  const currentMinute = value('hour') * 60 + value('minute')
+  const startMinute = Math.max(0, currentMinute - 2)
+  const endMinute = Math.min(23 * 60 + 59, startMinute + 45)
+  const format = (minute) =>
+    `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+  return { startTime: format(startMinute), endTime: format(endMinute) }
+}
+
 function shiftDate(dateKey, days) {
   const date = new Date(`${dateKey}T12:00:00Z`)
   date.setUTCDate(date.getUTCDate() + days)
@@ -45,6 +61,7 @@ function shiftDate(dateKey, days) {
 const today = limaToday()
 const yesterday = shiftDate(today.dateKey, -1)
 const tomorrow = shiftDate(today.dateKey, 1)
+const automaticScheduleId = 'horario-automatico-' + suffix
 
 let next
 let base
@@ -73,6 +90,7 @@ async function seedAccount(role, label, status = 'activo') {
     createdAt: Timestamp.now(),
     updatedAt: Timestamp.now(),
   })
+
   const response = await fetch(
     'http://' +
       authHost +
@@ -444,4 +462,38 @@ test('cierra la sesión y rechaza sesiones ajenas o acciones inválidas', async 
 test('el administrador no accede al panel docente', async () => {
   const result = await call(admin)
   assert.equal(result.status, 403)
+})
+
+test('prepara sesiones propias por POST sin aceptar el ámbito enviado por el cliente', async () => {
+  const times = currentLimaScheduleTimes()
+  await db.collection('schedules').doc(automaticScheduleId).set({
+    courseId,
+    dayOfWeek: today.weekday,
+    startTime: times.startTime,
+    endTime: times.endTime,
+    classroom: 'A-202',
+    validFrom: '2026-01-01',
+    validTo: null,
+    status: 'activo',
+    createdAt: stamp,
+    updatedAt: stamp,
+  })
+
+  const result = await call(teacher, '', {
+    action: 'prepare-sessions',
+    teacherUid: otherTeacher.uid,
+    courseId: otherCourseId,
+    dateKey: yesterday,
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.preparation.dateKey, today.dateKey)
+  assert.ok(result.body.preparation.created >= 1)
+
+  const session = await db
+    .collection('sessions')
+    .doc(automaticScheduleId + '_' + today.dateKey)
+    .get()
+  assert.equal(session.get('teacherUid'), teacher.uid)
+  assert.equal(session.get('automaticallyPrepared'), true)
+  assert.equal(session.get('status'), 'activa')
 })

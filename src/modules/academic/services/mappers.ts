@@ -525,6 +525,7 @@ export function mapClassSession(id: string, data: unknown): ClassSession | null 
     status: requiredEnum(data, 'status', isSessionStatus, 'estado'),
     openedBy: text(data, 'openedBy'),
     closedAt: isRaw(data) && data.closedAt ? date(data, 'closedAt') : null,
+    automaticallyPrepared: boolean(data, 'automaticallyPrepared'),
     createdAt: date(data, 'createdAt'),
     updatedAt: date(data, 'updatedAt'),
   }))

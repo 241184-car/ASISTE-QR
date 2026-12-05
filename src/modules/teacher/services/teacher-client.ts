@@ -28,7 +28,9 @@ async function request<T>(token: TokenProvider, query = '', body?: Record<string
 }
 
 export function fetchTeacherPanel(token: TokenProvider) {
-  return request<TeacherPanelSnapshot>(token)
+  return request<TeacherActionResponse>(token, '', { action: 'prepare-sessions' }).then(() =>
+    request<TeacherPanelSnapshot>(token),
+  )
 }
 
 export function fetchTeacherSession(token: TokenProvider, sessionId: string) {

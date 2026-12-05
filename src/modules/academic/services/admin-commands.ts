@@ -269,6 +269,7 @@ export async function openSession(
       status: 'activa',
       openedBy: actor.uid,
       closedAt: null,
+      automaticallyPrepared: false,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     })

@@ -38,6 +38,15 @@ estado temporal del resolvedor con cierres ya persistidos. Es una lectura: no
 crea sesiones ni modifica asistencias, y deja el endpoint disponible para una
 integración posterior con el panel docente y el modo kiosco.
 
+En la etapa 5D, al cargar el panel docente se envía un `POST` autenticado para
+preparar sesiones del día dentro de los 10 minutos previos al inicio o durante
+la clase. El servidor resuelve de nuevo cada ocurrencia dentro de una
+transacción antes de crearla con el ID histórico determinista; omite
+cancelaciones y conflictos, no modifica sesiones manuales ni escribe
+asistencias. Las sesiones automáticas avanzan según la hora del servidor en
+`America/Lima`, y el endpoint de QR solo emite tokens dentro de la ventana
+vigente.
+
 ## Reglas académicas
 
 - La ventana se calcula desde el inicio de la sesión en `America/Lima`. Con los valores predeterminados, los primeros 10 minutos son presente, los 10 siguientes tardanza y el registro cierra al minuto 20. El token QR tiene una vigencia fija de 30 segundos y solo se acepta la franja actual.
@@ -51,7 +60,11 @@ integración posterior con el panel docente y el modo kiosco.
 Authentication verifica la identidad. Firestore guarda los datos. Storage
 custodiará archivos privados. Las operaciones sensibles se validan en Route
 Handlers de Next.js con identidad, rol y ámbito explícitos; Cloud Functions y
-Cloud Scheduler no se despliegan en la configuración inicial Spark. La
-automatización desatendida requerirá aprobar un invocador programado externo.
+Cloud Scheduler no se despliegan en la configuración inicial Spark. La etapa
+5D es preparación bajo demanda, no un proceso desatendido. Para ejecución
+realmente programada hace falta un invocador externo autenticado y un servidor
+Next.js disponible; ninguno está configurado aquí. Preparar una sesión tampoco
+despliega una pantalla de kiosco: la visualización del QR sigue siendo una
+función de interfaz separada.
 El [modelo de datos](DATABASE.md) y la [configuración Firebase](FIREBASE.md)
 documentan esa transición.

@@ -9,6 +9,10 @@ import {
 } from '@/lib/firebase/server-auth'
 import { closeSession, openSession } from '@/modules/academic/services/admin-commands'
 import {
+  advanceAutomaticallyPreparedSession,
+  prepareTeacherSessions,
+} from '@/modules/academic/services/session-preparation'
+import {
   mapAttendance,
   mapAttendanceSettings,
   mapClassSession,
@@ -22,7 +26,7 @@ import {
   COLLECTIONS,
   SETTINGS_COLLECTION,
 } from '@/shared/models/collections'
-import { assertIdPart } from '@/shared/models/ids'
+import { assertIdPart, sessionDocId } from '@/shared/models/ids'
 import { limaDateParts, limaDateTime } from '@/shared/attendance/rules'
 import type {
   AttendanceRecord,
@@ -522,6 +526,7 @@ async function openTeacherSession(
     badRequest('La hora de fin debe ser posterior a la hora de inicio.')
   }
 
+  await advanceAutomaticallyPreparedSession(actor, sessionDocId(scheduleId, dateKey))
   const result = await openSession(actor, { scheduleId, dateKey, startsAt, closesAt })
   return {
     message: result.created
@@ -538,6 +543,13 @@ export async function runTeacherCommand(
   requireRoles(actor, TEACHER)
 
   switch (data.action) {
+    case 'prepare-sessions': {
+      const preparation = await prepareTeacherSessions(actor)
+      return {
+        message: 'La preparación de sesiones de hoy terminó.',
+        preparation,
+      }
+    }
     case 'open-session':
       return openTeacherSession(actor, {
         scheduleId: String(data.scheduleId ?? ''),

@@ -114,6 +114,7 @@ export type ClassSession = AuditTimestamps & {
   status: SessionStatus
   openedBy: string | null
   closedAt: Date | null
+  automaticallyPrepared: boolean
 }
 
 /**

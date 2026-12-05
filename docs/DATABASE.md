@@ -105,6 +105,26 @@ del actor y el ámbito del curso de forma explícita antes de escribir.
   documentos de sesión ya existentes para reflejar un cierre explícito; no crea
   sesiones ni genera ausencias. Aún no está conectada a los paneles.
 
+## Preparación automática de sesiones (etapa 5D)
+
+- La carga del panel docente invoca un `POST` autenticado que deriva el UID del
+  token y resuelve únicamente ocurrencias de la fecha actual en `America/Lima`.
+  No recibe `teacherUid`, cursos ni fecha como autoridad desde el navegador.
+- Se prepara una sesión desde 10 minutos antes de su inicio hasta el cierre de
+  su ventana de registro. Las canceladas, fuera de horario, con conflictos o
+  de cursos/horarios inactivos se omiten.
+- La transacción vuelve a validar el horario, sus versiones, calendario,
+  excepciones, titularidad y asistencias antes de crear la sesión con
+  `sessionDocId(scheduleId, dateKey)`. Solicitudes repetidas o concurrentes
+  devuelven la sesión existente sin duplicarla.
+- `automaticallyPrepared` distingue las sesiones creadas por este mecanismo.
+  Solo esas sesiones pueden avanzar de `programada` a `activa` y `cerrada`;
+  las sesiones manuales e históricas se conservan sin cambios. No se crean,
+  actualizan ni borran documentos de asistencia.
+- No se generan sesiones futuras o pasadas de forma masiva ni ausencias. La
+  preparación sucede cuando el panel docente o una petición de QR invoca el
+  servidor. Sin solicitudes no hay ejecución.
+
 ## Índices
 
 `firestore.indexes.json` declara los índices compuestos de las consultas
@@ -119,9 +139,9 @@ por usuario y fecha, usuarios por rol/estado y perfiles por estado.
 - `pnpm emulators` inicia Auth (9099) y Firestore (8080) con el proyecto
   `demo-asiste-qr`.
 - `pnpm test:rules` ejecuta `tests/firestore-rules.test.mjs` en el emulador.
-- `pnpm test:server` prueba comandos académicos, persistencia de horarios y
-  consulta de ocurrencias con el emulador; `pnpm test` ejecuta las pruebas
-  puras de modelos y contratos.
+- `pnpm test:server` prueba comandos académicos, persistencia de horarios,
+  consulta de ocurrencias y preparación de sesiones con el emulador;
+  `pnpm test` ejecuta las pruebas puras de modelos y contratos.
 - `pnpm emulators:demo` siembra datos DEMO y asigna custom claims en el emulador
   de Auth. El script se niega a ejecutarse si el proyecto no empieza por `demo-`.
 

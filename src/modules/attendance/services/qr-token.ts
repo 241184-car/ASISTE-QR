@@ -2,6 +2,7 @@ import 'server-only'
 import { getAdminFirestore } from '@/lib/firebase/admin'
 import { HttpError, requireRoles, type ServerActor } from '@/lib/firebase/server-auth'
 import { mapClassSession, mapCourse } from '@/modules/academic/services/mappers'
+import { advanceAutomaticallyPreparedSession } from '@/modules/academic/services/session-preparation'
 import { attendanceWindow, classifyAttendance } from '@/shared/attendance/rules'
 import { COLLECTIONS } from '@/shared/models/collections'
 import { assertIdPart } from '@/shared/models/ids'
@@ -38,6 +39,7 @@ export async function issueQrToken(
   const sessionId = safeId(body.sessionId, 'sesión')
   const db = getAdminFirestore()
 
+  await advanceAutomaticallyPreparedSession(actor, sessionId)
   const sessionSnapshot = await db.collection(COLLECTIONS.sessions).doc(sessionId).get()
   const session = sessionSnapshot.exists
     ? mapClassSession(sessionSnapshot.id, sessionSnapshot.data())
@@ -45,14 +47,8 @@ export async function issueQrToken(
   if (!session || session.teacherUid !== actor.uid) {
     throw new HttpError(404, 'not-found', 'La sesión no existe o no pertenece a tus cursos.')
   }
-  if (session.status !== 'activa') {
-    throw new HttpError(409, 'session-closed', 'La sesión no está activa.')
-  }
-
   const courseSnapshot = await db.collection(COLLECTIONS.courses).doc(session.courseId).get()
-  const course = courseSnapshot.exists
-    ? mapCourse(courseSnapshot.id, courseSnapshot.data())
-    : null
+  const course = courseSnapshot.exists ? mapCourse(courseSnapshot.id, courseSnapshot.data()) : null
   if (!course) {
     throw new HttpError(404, 'not-found', 'El curso de la sesión no existe.')
   }
@@ -80,6 +76,9 @@ export async function issueQrToken(
       'window-closed',
       'La ventana de registro ya cerró. Cierra la sesión para finalizar.',
     )
+  }
+  if (session.status !== 'activa') {
+    throw new HttpError(409, 'session-closed', 'La sesión no está activa.')
   }
 
   const issue = createQrToken({
