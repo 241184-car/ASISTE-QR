@@ -1,6 +1,6 @@
 # ASISTE QR
 
-Sistema de asistencia académica de la Universidad Nacional Micaela Bastidas. La aplicación usa Next.js 16, React, TypeScript y Tailwind CSS. La autenticación, el modelo de datos y los paneles de administrador, docente y estudiante se pueden verificar con emuladores de Firebase.
+Sistema de asistencia académica de la Universidad Nacional Micaela Bastidas. La aplicación usa Next.js 16, React, TypeScript y Tailwind CSS. La autenticación, el modelo de datos, los paneles de administrador, docente y estudiante y el registro de asistencia mediante QR dinámico se pueden verificar con emuladores de Firebase.
 
 ## Desarrollo local
 
@@ -29,10 +29,11 @@ pnpm test:server
 pnpm test:admin-panel
 pnpm test:teacher-panel
 pnpm test:student-panel
+pnpm test:qr
 pnpm emulators:demo
 ```
 
-`test:admin-panel`, `test:teacher-panel` y `test:student-panel` usan el build anterior de Next.js y arrancan una instancia local contra los emuladores de Auth y Firestore del proyecto ficticio `demo-asiste-qr`.
+`test:admin-panel`, `test:teacher-panel`, `test:student-panel` y `test:qr` usan el build anterior de Next.js y arrancan una instancia local contra los emuladores de Auth y Firestore del proyecto ficticio `demo-asiste-qr`.
 
 ## Documentación
 

@@ -550,7 +550,7 @@ test('calcula porcentaje, asistidas, tardanzas y ausencias', async () => {
   assert.equal(body.settings.presentMinutes, 10)
 })
 
-test('muestra la sesión activa y mantiene el escáner deshabilitado', async () => {
+test('muestra la sesión activa con el escáner habilitado', async () => {
   const { body } = await call(studentA)
   assert.equal(body.activeSessions.length, 1)
   const session = body.activeSessions[0]
@@ -559,7 +559,7 @@ test('muestra la sesión activa y mantiene el escáner deshabilitado', async () 
   assert.equal(session.courseCode, 'AIS63')
   assert.equal(session.classroom, 'A-201')
   assert.equal(session.availability, 'presente')
-  assert.equal(session.canScan, false)
+  assert.equal(session.canScan, true)
   assert.ok(session.secondsRemaining > 0)
   assert.ok(new Date(session.registrationClosesAt) > new Date())
 })

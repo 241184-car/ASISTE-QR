@@ -72,17 +72,34 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
   claim `role`; nunca de datos enviados por el cliente.
 - `src/modules/academic/services/admin-commands.ts` concentra las mutaciones
   privilegiadas con transacciones y verificación explícita de rol y ámbito.
-- `firestore.rules` cubre las nueve colecciones: lectura acotada por rol y
+- `firestore.rules` cubre las diez colecciones: lectura acotada por rol y
   relación académica, escritura del cliente denegada en catálogo, matrículas,
-  sesiones y asistencia.
+  sesiones, asistencia y contadores de límite QR.
 - `firestore.indexes.json` declara los índices de las consultas implementadas.
 - `GET /api/session` devuelve la identidad verificada y el rol del token.
+
+## Fase 4: QR dinámico
+
+- `src/shared/qr/token.ts` implementa el token determinista
+  `AQ1.<franjaBase36>.<sesión>.<HMAC>` con HMAC-SHA256, comparación en tiempo
+  constante y rechazo estricto de franjas anteriores o futuras.
+- `POST /api/attendance/qr/token` lo emite solo para el docente propietario de una
+  sesión activa y dentro de la ventana. `POST /api/attendance/qr/scan` registra la
+  asistencia del estudiante autenticado con transacción, ID determinista, límite
+  de intentos y GPS complementario.
+- El secreto de producción se configura en `QR_TOKEN_SECRET` (base64, mínimo 32
+  bytes). En emuladores se usa un secreto de desarrollo; sin secreto en producción
+  el endpoint falla cerrado.
+- La vista docente usa `qrcode.react`, renueva el token cada 30 segundos y escucha
+  la asistencia con el índice `attendance(teacherUid, sessionId, markedAt)`. Si el
+  listener falla, el panel sondea cada 15 segundos.
 
 ### Verificación local (sin costo)
 
 ```bash
-pnpm test:rules    # 28 pruebas de Security Rules en el emulador
+pnpm test:rules    # 32 pruebas de Security Rules en el emulador
 pnpm test:server   # 10 pruebas de operaciones privilegiadas en el emulador
+pnpm test:qr       # 12 pruebas del token y escaneo con emuladores
 pnpm emulators:demo # siembra datos DEMO y custom claims (solo demo-*)
 ```
 

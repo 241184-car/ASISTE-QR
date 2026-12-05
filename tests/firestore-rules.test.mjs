@@ -5,7 +5,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing'
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
+import { doc, getDoc, getDocs, collection, query, where, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
 
 const PROJECT_ID = 'demo-asiste-qr'
 
@@ -204,6 +204,12 @@ await testEnv.withSecurityRulesDisabled(async (context) => {
     lateMinutes: 10,
     qrWindowSeconds: 30,
     timezone: 'America/Lima',
+    updatedAt: stamp,
+  })
+
+  await setDoc(doc(db, 'qrRateLimits', UIDS.student), {
+    windowStartedAt: stamp,
+    count: 1,
     updatedAt: stamp,
   })
 })
@@ -471,6 +477,32 @@ test('ningún estudiante escribe su asistencia', async () => {
       markedAt: serverTimestamp(),
       validatedBy: UIDS.studentOther,
       createdAt: serverTimestamp(),
+    }),
+  )
+})
+
+test('el docente consulta la asistencia de su sesión con ámbito propio', async () => {
+  const own = query(
+    collection(teacherDb(), 'attendance'),
+    where('teacherUid', '==', UIDS.teacher),
+    where('sessionId', '==', SESSION),
+  )
+  await assertSucceeds(getDocs(own))
+
+  const foreign = query(
+    collection(teacherDb(), 'attendance'),
+    where('teacherUid', '==', UIDS.teacherOther),
+    where('sessionId', '==', SESSION),
+  )
+  await assertFails(getDocs(foreign))
+})
+
+test('los contadores del límite QR son inaccesibles desde el cliente', async () => {
+  await assertFails(getDoc(doc(studentDb(), 'qrRateLimits', UIDS.student)))
+  await assertFails(
+    setDoc(doc(teacherDb(), 'qrRateLimits', UIDS.teacher), {
+      windowStartedAt: serverTimestamp(),
+      count: 0,
     }),
   )
 })
