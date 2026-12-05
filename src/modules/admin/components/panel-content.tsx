@@ -4,6 +4,7 @@ import { useCallback } from 'react'
 import { useAuth } from '@/modules/authentication/components/auth-provider'
 import SessionSummary from '@/modules/authentication/components/session-summary'
 import AdminPanel from './admin-panel'
+import TeacherPanel from '@/modules/teacher/components/teacher-panel'
 
 export default function PanelContent() {
   const { user, profile } = useAuth()
@@ -14,6 +15,9 @@ export default function PanelContent() {
 
   if (user && profile?.role === 'administrador') {
     return <AdminPanel key={user.uid} token={token} />
+  }
+  if (user && profile?.role === 'docente') {
+    return <TeacherPanel key={user.uid} token={token} />
   }
   return <SessionSummary />
 }
