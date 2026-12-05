@@ -112,11 +112,25 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
   existe una sesión materializada. Esta etapa no conecta los contratos a los
   paneles ni genera sesiones o ausencias.
 
+## Etapa 5C: consulta de ocurrencias
+
+- `GET /api/academic/occurrences?dateKey=YYYY-MM-DD` valida token vigente,
+  correo verificado, rol y cuenta activa; los datos se consultan exclusivamente
+  con Admin SDK en servidor.
+- El ámbito docente se deriva de los cursos asignados en Firestore. Si se envía
+  `courseId`, el servidor comprueba su titularidad antes de resolver; el
+  administrador puede acotar la consulta o consultar todos los cursos.
+- La ruta usa los mappers y el validador de 5B, y después llama al resolvedor
+  puro de 5A con el reloj del servidor y los valores de asistencia configurados
+  para `America/Lima`.
+- Es una integración de lectura: no crea sesiones, no genera ausencias y no lee
+  ni escribe asistencias. Las reglas de Firestore no se modificaron.
+
 ### Verificación local (sin costo)
 
 ```bash
 pnpm test:rules    # 33 pruebas de Security Rules en el emulador
-pnpm test:server   # operaciones académicas y de horarios en el emulador
+pnpm test:server   # comandos y consulta del resolvedor con Firestore Emulator
 pnpm test:qr       # 12 pruebas del token y escaneo con emuladores
 pnpm emulators:demo # siembra datos DEMO y custom claims (solo demo-*)
 ```

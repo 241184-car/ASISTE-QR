@@ -85,6 +85,26 @@ del actor y el ámbito del curso de forma explícita antes de escribir.
   detalle docente existente sigue consultando los estados `presente`,
   `tardanza`, `ausente` y `justificado` por `sessionId`.
 
+## Consulta de ocurrencias (etapa 5C)
+
+- `GET /api/academic/occurrences?dateKey=YYYY-MM-DD` resuelve una fecha usando
+  `America/Lima`, la configuración de asistencia (o los valores predeterminados
+  compartidos) y `now` del servidor.
+- El docente solo consulta cursos cuya propiedad actual (`teacherUid`) coincide
+  con su UID verificado. Un `courseId` solicitado se vuelve a comprobar en
+  servidor; no concede acceso por sí mismo. El administrador puede consultar
+  todos los cursos o acotar la lectura a uno.
+- Se leen versiones nuevas y se adapta el horario legado a versión 1 solo si no
+  existe una versión persistida. Calendario y excepciones se mapean y validan
+  antes de llamar al resolvedor. Un registro corrupto o incompatible falla la
+  consulta en lugar de omitirse silenciosamente.
+- Las clases devueltas conservan `sessionKey` determinista, incluyen estados
+  `programada`, `activa`, `cerrada` y `cancelada`, y exponen conflictos de
+  reprogramación sin devolver ocurrencias duplicadas.
+- La ruta es de solo lectura y no consulta ni modifica asistencias. Solo lee
+  documentos de sesión ya existentes para reflejar un cierre explícito; no crea
+  sesiones ni genera ausencias. Aún no está conectada a los paneles.
+
 ## Índices
 
 `firestore.indexes.json` declara los índices compuestos de las consultas
@@ -99,8 +119,9 @@ por usuario y fecha, usuarios por rol/estado y perfiles por estado.
 - `pnpm emulators` inicia Auth (9099) y Firestore (8080) con el proyecto
   `demo-asiste-qr`.
 - `pnpm test:rules` ejecuta `tests/firestore-rules.test.mjs` en el emulador.
-- `pnpm test:server` prueba comandos académicos y persistencia de horarios con
-  el emulador; `pnpm test` ejecuta las pruebas puras de modelos y contratos.
+- `pnpm test:server` prueba comandos académicos, persistencia de horarios y
+  consulta de ocurrencias con el emulador; `pnpm test` ejecuta las pruebas
+  puras de modelos y contratos.
 - `pnpm emulators:demo` siembra datos DEMO y asigna custom claims en el emulador
   de Auth. El script se niega a ejecutarse si el proyecto no empieza por `demo-`.
 

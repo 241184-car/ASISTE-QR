@@ -28,6 +28,16 @@ excepciones y cambios de calendario quedan limitados a fechas futuras. La
 transacción no reescribe sesiones ni asistencias. Esta etapa todavía no conecta
 el resolvedor a los paneles ni prepara sesiones o ausencias automáticamente.
 
+En la etapa 5C, `GET /api/academic/occurrences` consulta en servidor los
+horarios legados y versionados, el calendario y las excepciones para una fecha.
+El ámbito se deriva de los cursos del docente autenticado; el administrador
+puede consultar todos los cursos o seleccionar uno. Las entradas pasan por los
+mappers y la validación de 5B antes de llamar a `resolveOccurrencesForDate()`.
+La respuesta informa conflictos sin duplicar claves de sesión y combina el
+estado temporal del resolvedor con cierres ya persistidos. Es una lectura: no
+crea sesiones ni modifica asistencias, y deja el endpoint disponible para una
+integración posterior con el panel docente y el modo kiosco.
+
 ## Reglas académicas
 
 - La ventana se calcula desde el inicio de la sesión en `America/Lima`. Con los valores predeterminados, los primeros 10 minutos son presente, los 10 siguientes tardanza y el registro cierra al minuto 20. El token QR tiene una vigencia fija de 30 segundos y solo se acepta la franja actual.
