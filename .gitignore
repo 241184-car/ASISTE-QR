@@ -4,6 +4,7 @@ out/
 dist/
 build/
 .cache/
+/Microsoft/Windows/PowerShell/ModuleAnalysisCache
 .env*
 !.env.example
 next-env.d.ts
@@ -25,3 +26,4 @@ logs/
 
 # Archivos persistidos por Payload cuando S3 está deshabilitado.
 /media/
+/.vercel/

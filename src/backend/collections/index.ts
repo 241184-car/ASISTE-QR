@@ -1,7 +1,0 @@
-export { Admins } from './admins'
-export { Folders } from './folders'
-export { Media } from './media'
-export { Tags } from './tags'
-export { Users } from './users'
-export { academicCollections } from './academic'
-export { operationCollections } from './operations'

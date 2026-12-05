@@ -1,0 +1,8 @@
+.env*
+.cache/
+.next/
+.figma/
+.vercel/
+media/
+.tmp-*
+Microsoft/

@@ -1,11 +1,6 @@
-import { redirect } from 'next/navigation'
-import LoginForm from '@/frontend/features/auth/login-form'
-import { appAuth } from '@/backend/auth/app-auth'
+import LoginForm from '@/modules/authentication/components/login-form'
 
-export default async function LoginPage() {
-  const user = await appAuth.currentUser()
-  if (user) redirect('/panel')
-
+export default function LoginPage() {
   return (
     <main className="grid min-h-screen bg-[#F3F6F9] lg:grid-cols-[1.05fr_0.95fr]">
       <section className="relative hidden overflow-hidden bg-[#102A43] p-12 text-white lg:flex lg:flex-col lg:justify-between">

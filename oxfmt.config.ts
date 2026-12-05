@@ -2,10 +2,9 @@ import type { OxfmtConfig } from 'oxfmt'
 
 export default {
   ignorePatterns: [
-    '**/payload-types.ts',
     'tsconfig.json',
-    // Generado por Payload / plataforma: no se formatea a mano.
-    'src/app/(payload)/**',
+    'src/migrations/**',
+    // Archivos gestionados por Figma.
     'src/app/(frontend)/.figma/**',
     '.figma/**',
   ],

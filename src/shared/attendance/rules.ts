@@ -78,10 +78,8 @@ export type DemoStartMode = 'ahora' | 'tardanza' | 'cerrado'
 /**
  * Controlled start time for a DEMO session.
  *
- * The session is a real record created through Payload; only its `startsAt`
- * is shifted so the punctuality windows can be demonstrated without waiting
- * 20 real minutes. The resulting attendance is still classified and stored by
- * the normal server rules.
+ * Shifts `startsAt` to exercise the regular attendance windows without waiting
+ * 20 minutes.
  */
 export function demoSessionStart(
   now: Date,
