@@ -2,17 +2,19 @@
 
 ## Aplicación actual
 
-| Ruta o directorio | Responsabilidad |
-| --- | --- |
-| `src/app/(frontend)/` | Rutas, layout, metadatos y estilos de Next.js |
-| `src/modules/` | Autenticación, administración, docentes, estudiantes, cursos, matrículas, sesiones, asistencia, QR, reportes y notificaciones |
-| `src/shared/` | Roles y reglas puras de tiempo, QR y asistencia |
-| `src/lib/firebase/client.ts` | Inicialización bajo demanda del SDK web de Firebase |
-| `functions/` | Directorio previsto para el código de Cloud Functions |
-| `.figma/`, `src/lib/site-*`, `public/` | Integración de diseño, metadatos configurables y recursos |
-| `tests/` | Pruebas de las reglas de asistencia |
+| Ruta o directorio                      | Responsabilidad                                                                                                               |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/(frontend)/`                  | Rutas, layout, metadatos y estilos de Next.js                                                                                 |
+| `src/modules/`                         | Autenticación, administración, docentes, estudiantes, cursos, matrículas, sesiones, asistencia, QR, reportes y notificaciones |
+| `src/shared/`                          | Roles y reglas puras de tiempo, QR y asistencia                                                                               |
+| `src/lib/firebase/client.ts`           | Inicialización bajo demanda del SDK web de Firebase                                                                           |
+| `functions/`                           | Directorio previsto para el código de Cloud Functions                                                                         |
+| `.figma/`, `src/lib/site-*`, `public/` | Integración de diseño, metadatos configurables y recursos                                                                     |
+| `tests/`                               | Pruebas de las reglas de asistencia                                                                                           |
 
-Las rutas componen las pantallas. El panel académico, los controles de sesión y el lector QR se conservan como componentes reutilizables. La Fase 1 ya conecta Authentication con Firestore: registro público como estudiante, verificación de correo, sesión persistente y guardas por rol. El panel académico completo se conecta en la Fase 2. Los módulos reservados para funcionalidades futuras mantienen su lugar sin lógica ficticia.
+Las rutas componen las pantallas. La Fase 1 conecta Authentication con Firestore para el registro público como estudiante, la verificación de correo, la sesión persistente y las guardas por rol. La Fase 2 aporta los modelos, reglas y comandos de Firestore.
+
+En la Fase 3, `/panel` presenta un panel funcional según el rol. Los administradores usan `/api/admin/panel`, que verifica el token de Auth, el correo, el rol y el estado activo de la cuenta antes de acceder a Firestore: consulta cuentas, guarda perfiles académicos, crea cursos, matricula estudiantes, envía avisos y cambia ajustes de asistencia. Los docentes usan `/api/teacher/panel`, con la misma verificación de identidad y un ámbito limitado a los cursos donde `teacherUid` coincide con su cuenta; desde ahí consultan cursos, estudiantes, horarios e historial de sesiones, y abren o cierran sesiones de clase reutilizando los comandos del servidor. Los estudiantes usan `/api/student/panel`, que deriva todo el ámbito de su propio UID: perfil, matrículas, docentes, horarios, asistencia, notificaciones y sesiones activas del día. No existe ningún parámetro para consultar a otro estudiante y el panel no permite escribir asistencias. La generación del token QR permanece reservada a la Fase 4. El cambio de custom claims sigue a cargo del entorno administrativo.
 
 ## Reglas académicas
 
