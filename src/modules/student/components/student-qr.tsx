@@ -10,9 +10,14 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react'
-import type { StudentPanelSnapshot } from '../student-data'
+import type {
+  StudentPanelSnapshot,
+  StudentQrAvailability,
+  StudentQrSessionView,
+} from '../student-data'
 import { DAY_NAMES, dayOfWeek, formatDateKey, formatTime } from '@/modules/teacher/format'
 import { Badge, Card, EmptyState } from '@/modules/teacher/components/ui'
+import { QrScanner } from './qr-scanner'
 
 const AVAILABILITY: Record<
   string,
@@ -47,8 +52,15 @@ function remainingLabel(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`
 }
 
-export function QrSection({ snapshot }: { snapshot: StudentPanelSnapshot }) {
+export function QrSection({
+  snapshot,
+  onRefresh,
+}: {
+  snapshot: StudentPanelSnapshot
+  onRefresh: () => void
+}) {
   const [now, setNow] = useState(() => Date.now())
+  const [scanSession, setScanSession] = useState<StudentQrSessionView | null>(null)
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -61,7 +73,7 @@ export function QrSection({ snapshot }: { snapshot: StudentPanelSnapshot }) {
         const startsAt = new Date(session.startsAt).getTime()
         const presentUntil = new Date(session.presentUntil).getTime()
         const closesAt = new Date(session.registrationClosesAt).getTime()
-        let availability = 'cerrado'
+        let availability: StudentQrAvailability = 'cerrado'
         if (now < startsAt) availability = 'proximo'
         else if (now < presentUntil) availability = 'presente'
         else if (now < closesAt) availability = 'tardanza'
@@ -90,12 +102,12 @@ export function QrSection({ snapshot }: { snapshot: StudentPanelSnapshot }) {
         <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
           <div className="max-w-xl">
             <span className="inline-flex items-center gap-2 rounded-full bg-blue-400/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] text-blue-300 ring-1 ring-blue-300/20">
-              <Sparkles className="size-3.5" /> Preparado para la Fase 4
+              <Sparkles className="size-3.5" /> Registro QR en vivo
             </span>
             <h2 className="mt-3 text-2xl font-extrabold sm:text-3xl">Escáner QR de asistencia</h2>
             <p className="mt-2 text-sm leading-6 text-blue-100/70">
-              Aquí verás el estado de tus sesiones activas. El código se generará y validará
-              únicamente en el servidor; este panel no emite ni almacena tokens.
+              Escanea el código proyectado por tu docente. El token rota cada 30 segundos y se
+              valida en el servidor junto con tu matrícula y la ventana de puntualidad.
             </p>
           </div>
           <div className="mx-auto grid size-40 shrink-0 place-items-center rounded-3xl border-2 border-dashed border-blue-300/30 bg-white/5">
@@ -114,7 +126,7 @@ export function QrSection({ snapshot }: { snapshot: StudentPanelSnapshot }) {
           <EmptyState
             icon={Camera}
             title="No hay sesiones activas"
-            message="Tu docente abre la sesión al iniciar la clase. Cuando exista una sesión activa, aparecerá aquí con su ventana de registro y el botón de escaneo se habilitará en la Fase 4."
+            message="Tu docente abre la sesión al iniciar la clase. Cuando exista una sesión activa, aparecerá aquí con su ventana de registro y el botón de escaneo."
           />
           {todaySchedules.length > 0 && (
             <div className="mt-5">
@@ -215,13 +227,16 @@ export function QrSection({ snapshot }: { snapshot: StudentPanelSnapshot }) {
 
                 <button
                   type="button"
-                  disabled
-                  className="mt-4 inline-flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-[#1769AA] px-4 py-3 text-sm font-bold text-white opacity-50"
+                  disabled={session.availability !== 'presente' && session.availability !== 'tardanza'}
+                  onClick={() => setScanSession(session)}
+                  className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1769AA] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#12558a] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Camera className="size-4" /> Abrir escáner QR
                 </button>
                 <p className="mt-2 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                  Disponible en Fase 4
+                  {session.availability === 'presente' || session.availability === 'tardanza'
+                    ? 'El código se renueva cada 30 segundos'
+                    : 'Disponible durante la ventana de registro'}
                 </p>
               </article>
             )
@@ -249,9 +264,17 @@ export function QrSection({ snapshot }: { snapshot: StudentPanelSnapshot }) {
       {snapshot.settings && (
         <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500 shadow-sm">
           Configuración vigente: {snapshot.settings.presentMinutes} min de puntualidad,{' '}
-          {snapshot.settings.lateMinutes} min de tolerancia, QR de{' '}
-          {snapshot.settings.qrWindowSeconds} s y zona horaria {snapshot.settings.timezone}.
+          {snapshot.settings.lateMinutes} min de tolerancia, token QR de 30 s y zona horaria{' '}
+          {snapshot.settings.timezone}.
         </p>
+      )}
+
+      {scanSession && (
+        <QrScanner
+          session={scanSession}
+          onClose={() => setScanSession(null)}
+          onRegistered={onRefresh}
+        />
       )}
     </div>
   )

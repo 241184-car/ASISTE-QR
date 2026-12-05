@@ -66,7 +66,7 @@ const sections: {
   {
     id: 'qr',
     title: 'Escáner QR',
-    subtitle: 'Preparación del registro de asistencia de la Fase 4.',
+    subtitle: 'Escanea el código QR de tus sesiones activas.',
     icon: QrCode,
   },
 ]
@@ -287,7 +287,9 @@ export default function StudentPanel({ token }: { token: TokenProvider }) {
                   onRefresh={() => load('refresh')}
                 />
               )}
-              {section === 'qr' && <QrSection snapshot={snapshot} />}
+              {section === 'qr' && (
+                <QrSection snapshot={snapshot} onRefresh={() => void load('refresh')} />
+              )}
             </div>
           ) : null}
         </div>

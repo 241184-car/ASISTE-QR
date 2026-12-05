@@ -284,8 +284,10 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
               {section === 'qr' && (
                 <QrSection
                   snapshot={snapshot}
+                  token={token}
                   initialSessionId={qrSessionId}
                   onShowSessions={() => navigate('asistencia')}
+                  onRefreshPanel={() => void load('refresh')}
                 />
               )}
             </div>

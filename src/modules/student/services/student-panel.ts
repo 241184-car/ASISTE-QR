@@ -461,8 +461,7 @@ export async function readStudentPanel(actor: ServerActor): Promise<StudentPanel
         registrationClosesAt: window.registrationClosesAt.toISOString(),
         availability: window.availability,
         secondsRemaining: window.secondsRemaining,
-        // El escáner real se habilita en la Fase 4. Nunca se emite un token aquí.
-        canScan: false,
+        canScan: window.availability === 'presente' || window.availability === 'tardanza',
       }
     })
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
