@@ -7,11 +7,11 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
-export default async function ResetPasswordPage({
+export default async function ResetPasswordLegacyPage({
   params,
 }: {
   params: Promise<{ token: string }>
 }) {
   const { token } = await params
-  return <ResetPasswordForm token={token} />
+  return <ResetPasswordForm oobCode={token} />
 }

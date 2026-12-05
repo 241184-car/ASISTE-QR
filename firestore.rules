@@ -1,6 +1,65 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profilePath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(profilePath(request.auth.uid))
+        && get(profilePath(request.auth.uid)).data.role == 'administrador';
+    }
+
+    function isKnownRole(value) {
+      return value in ['administrador', 'docente', 'estudiante'];
+    }
+
+    function editableFields() {
+      return ['uid', 'fullName', 'email', 'role', 'status', 'emailVerified', 'createdAt', 'updatedAt'];
+    }
+
+    // Perfil de aplicación. El rol se crea SIEMPRE como estudiante desde el
+    // registro público; docente y administrador se asignan desde el servidor.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == 'estudiante'
+        && request.resource.data.status == 'activo'
+        && request.resource.data.emailVerified == false
+        && request.resource.data.keys().hasOnly(editableFields());
+
+      allow update: if signedIn() && (
+        (
+          request.auth.uid == uid
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.email == resource.data.email
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.emailVerified == resource.data.emailVerified
+          && request.resource.data.keys().hasOnly(editableFields())
+        )
+        || (
+          isAdmin()
+          && request.resource.data.uid == resource.data.uid
+          && isKnownRole(request.resource.data.role)
+          && request.resource.data.keys().hasOnly(editableFields())
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Todo lo demás permanece cerrado hasta implementar su fase.
     match /{document=**} {
       allow read, write: if false;
     }

@@ -1,6 +1,7 @@
 import React from 'react'
 import type { Metadata } from 'next'
 import Script from 'next/script'
+import { AuthProvider } from '@/modules/authentication/components/auth-provider'
 import { BodyCustomCode, renderHeadCustomCode } from '@/lib/site-custom-code'
 import { siteSettings, sanitizeHtmlAttribute } from '@/lib/site-settings'
 import './styles.css'
@@ -52,7 +53,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </a>
         )}
         <div id="root" tabIndex={-1}>
-          {children}
+          <AuthProvider>{children}</AuthProvider>
         </div>
         {googleAnalyticsId && (
           <>

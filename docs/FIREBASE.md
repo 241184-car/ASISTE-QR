@@ -2,21 +2,35 @@
 
 ## Estado del repositorio
 
-- `src/lib/firebase/client.ts` prepara Authentication, Firestore, Storage y el cliente para invocar Cloud Functions. Devuelve `null` fuera del navegador o si falta configuración pública.
-- `firebase.json` define emuladores de Auth en el puerto 9099, Firestore en el 8080 y Storage en el 9199. El SDK web todavía requiere cablear explícitamente esos emuladores para usarlos desde la interfaz.
-- `firestore.rules` y `storage.rules` deniegan lecturas y escrituras. `firestore.indexes.json` comienza vacío.
-- [`functions/`](../functions/) está reservado para el backend de Cloud Functions. Aún no hay funciones ejecutables ni configuración para desplegarlas.
+- Proyecto: `asiste-qr-35ddb`. El alias está en `.firebaserc`.
+- `src/lib/firebase/client.ts` inicializa Authentication, Firestore, Storage y el cliente de Functions bajo demanda. Devuelve `null` en servidor o si falta configuración pública.
+- Los emuladores se activan con `NEXT_PUBLIC_FIREBASE_USE_EMULATORS=true` (Auth 9099, Firestore 8080, Storage 9199) y no consumen cuota real.
+- `firestore.rules` ya protege `users/{uid}`: alta pública solo como `estudiante`, lectura propia o de administrador, y cambios de rol reservados al administrador.
+- `storage.rules` continúa denegando todo hasta la fase de archivos.
+- `functions/` queda vacío a propósito: Cloud Functions exige el plan Blaze.
+
+## Decisión de arquitectura
+
+Las operaciones privilegiadas (validar QR, registrar asistencia, asignar roles, cerrar sesiones) se ejecutan en **Route Handlers o Server Actions de Next.js** con `firebase-admin`. Es equivalente funcional a Cloud Functions, mantiene la validación en servidor y no exige Blaze.
+
+La automatización programada usa un cron externo (cron-job.org) contra una ruta de Next.js con secreto compartido y escrituras idempotentes. No se usan triggers de Firestore.
 
 ## Cloud Functions
 
-El SDK web permite invocar funciones. Al implementar la primera función se añadirá un manifiesto propio en `functions/` y se registrará el directorio en `firebase.json`.
-
-Las funciones invocables validarán identidad, rol, datos y ámbito de acceso. Las operaciones de QR y asistencia exigirán App Check. Los cierres programados y el registro de ausencias deberán tolerar reintentos.
+No se desplegarán mientras el proyecto permanezca en Spark. La documentación oficial lo confirma: desplegar Functions requiere Blaze. El directorio `functions/` no tiene manifiesto ni código.
 
 ## Configuración web
 
-Los nombres de las variables públicas están en `.env.example`. Los valores pueden quedar vacíos durante el desarrollo de interfaz. La inicialización opcional de App Check usa la clave pública de sitio de reCAPTCHA Enterprise. Las credenciales de servidor deben permanecer fuera de las variables `NEXT_PUBLIC_*`. [Configuración web de App Check](https://firebase.google.com/docs/app-check/web/recaptcha-enterprise-provider)
+Los nombres de las variables públicas están en `.env.example`. Los valores se copian desde la consola de Firebase. La inicialización opcional de App Check usa reCAPTCHA Enterprise, que tiene **10,000 evaluaciones gratuitas al mes**; por eso se activa solo en endpoints sensibles. Las credenciales de servidor deben permanecer fuera de las variables `NEXT_PUBLIC_*`.
+
+## Autenticación (Fase 1)
+
+- Registro público: crea la cuenta en Auth y el documento `users/{uid}` con rol `estudiante`.
+- El formulario no puede asignar privilegios: la regla de Firestore rechaza cualquier otro rol.
+- Inicio y cierre de sesión, recuperación de contraseña y verificación de correo usan el SDK web.
+- `RouteGuard` exige correo verificado, perfil válido y rol autorizado.
+- Las cuentas de docente y administrador se crearán desde el servidor en la Fase 2.
 
 ## Pruebas e implementación
 
-Primero se deben probar el acceso y las denegaciones en los emuladores. Las futuras funciones de asistencia, cambio de rol y gestión de sesión deben verificar identidad, ámbito y datos de entrada en servidor. App Check complementa las comprobaciones de identidad y permisos. [Emulator Suite](https://firebase.google.com/docs/emulator-suite/install_and_configure) · [Reglas de Firestore](https://firebase.google.com/docs/firestore/security/rules-conditions)
+Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sensibles deben verificar identidad, ámbito y datos de entrada en servidor. [Emulator Suite](https://firebase.google.com/docs/emulator-suite/install_and_configure) · [Reglas de Firestore](https://firebase.google.com/docs/firestore/security/rules-conditions)

@@ -12,7 +12,7 @@
 | `.figma/`, `src/lib/site-*`, `public/` | Integración de diseño, metadatos configurables y recursos |
 | `tests/` | Pruebas de las reglas de asistencia |
 
-Las rutas componen las pantallas. El panel académico, los controles de sesión y el lector QR se conservan como componentes reutilizables. El panel público indica que la autenticación está pendiente. Los módulos reservados para funcionalidades futuras mantienen su lugar sin lógica ficticia.
+Las rutas componen las pantallas. El panel académico, los controles de sesión y el lector QR se conservan como componentes reutilizables. La Fase 1 ya conecta Authentication con Firestore: registro público como estudiante, verificación de correo, sesión persistente y guardas por rol. El panel académico completo se conecta en la Fase 2. Los módulos reservados para funcionalidades futuras mantienen su lugar sin lógica ficticia.
 
 ## Reglas académicas
 

@@ -1,23 +1,50 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react'
-import { unavailableAuthAction, type AuthAction, type AuthState } from '../services/auth-form'
+import { useAuth } from '@/modules/authentication/components/auth-provider'
+import { sendReset, signInApp } from '@/modules/authentication/services/auth-client'
 
-const initialState: AuthState = {}
-
-export default function LoginForm({
-  login,
-  recover,
-}: {
-  login?: AuthAction
-  recover?: AuthAction
-}) {
+export default function LoginForm() {
+  const router = useRouter()
+  const { user, profile, loading } = useAuth()
   const [showPassword, setShowPassword] = useState(false)
   const [forgot, setForgot] = useState(false)
-  const submit = forgot ? recover : login
-  const [state, action, pending] = useActionState(submit ?? unavailableAuthAction, initialState)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    if (!loading && user && profile && user.emailVerified) {
+      router.replace('/panel')
+    }
+  }, [loading, profile, router, user])
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const email = String(data.get('email') ?? '')
+    const password = String(data.get('password') ?? '')
+
+    setError('')
+    setMessage('')
+    setPending(true)
+
+    void (async () => {
+      const result = forgot ? await sendReset(email) : await signInApp(email, password)
+      if (!result.ok) {
+        setError(result.error)
+        return
+      }
+      if (forgot) {
+        setMessage('Si el correo existe, recibirás un enlace para restablecer tu contraseña.')
+        return
+      }
+      router.replace('/panel')
+    })().finally(() => setPending(false))
+  }
 
   return (
     <div className="w-full max-w-md">
@@ -48,13 +75,8 @@ export default function LoginForm({
         </p>
       </div>
 
-      <form action={action}>
-        {!submit && (
-          <p role="status" className="mb-4 text-sm text-slate-600">
-            El acceso con Firebase todavía no está habilitado.
-          </p>
-        )}
-        <fieldset disabled={!submit} className="space-y-5">
+      <form onSubmit={handleSubmit}>
+        <fieldset disabled={pending} className="space-y-5">
           <label className="block">
             <span className="mb-2 block text-sm font-semibold text-[#102A43]">
               Correo institucional
@@ -98,14 +120,14 @@ export default function LoginForm({
             </label>
           )}
 
-          {state.error && (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              {state.error}
+          {error && (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {error}
             </p>
           )}
-          {state.message && (
-            <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-              {state.message}
+          {message && (
+            <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+              {message}
             </p>
           )}
 
@@ -122,7 +144,11 @@ export default function LoginForm({
 
       <button
         type="button"
-        onClick={() => setForgot((value) => !value)}
+        onClick={() => {
+          setForgot((value) => !value)
+          setError('')
+          setMessage('')
+        }}
         className="mt-5 w-full text-center text-sm font-semibold text-[#1769AA] hover:underline"
       >
         {forgot ? 'Volver al inicio de sesión' : '¿Olvidaste tu contraseña?'}

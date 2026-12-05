@@ -1,14 +1,52 @@
 'use client'
 
 import Link from 'next/link'
-import { useActionState } from 'react'
-import { unavailableAuthAction, type AuthAction } from '../services/auth-form'
+import { useState } from 'react'
+import {
+  registerStudent,
+  validateStudentRegistration,
+} from '@/modules/authentication/services/auth-client'
 
 const inputClass =
   'mt-2 block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 focus:border-[#1769AA] focus:outline-none focus:ring-2 focus:ring-blue-100'
 
-export default function RegisterStudentForm({ submit }: { submit?: AuthAction }) {
-  const [state, action, pending] = useActionState(submit ?? unavailableAuthAction, {})
+export default function RegisterStudentForm() {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const input = {
+      fullName: String(data.get('fullName') ?? ''),
+      email: String(data.get('email') ?? ''),
+      password: String(data.get('password') ?? ''),
+      confirmation: String(data.get('confirmation') ?? ''),
+    }
+
+    setError('')
+    setMessage('')
+
+    const validation = validateStudentRegistration(input)
+    if (validation) {
+      setError(validation)
+      return
+    }
+
+    setPending(true)
+    void registerStudent(input)
+      .then((result) => {
+        if (!result.ok) {
+          setError(result.error)
+          return
+        }
+        setMessage(
+          'Cuenta creada. Revisa tu correo institucional para verificar la dirección antes de iniciar sesión.',
+        )
+      })
+      .finally(() => setPending(false))
+  }
 
   return (
     <main className="grid min-h-screen place-items-center bg-[#F3F6F9] px-5 py-10">
@@ -18,18 +56,13 @@ export default function RegisterStudentForm({ submit }: { submit?: AuthAction })
           Crea tu cuenta de estudiante. Para marcar asistencia, coordina tu matrícula con un
           administrador.
         </p>
-        {state.message ? (
+        {message ? (
           <p role="status" className="mt-6 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
-            {state.message}
+            {message}
           </p>
         ) : (
-          <form action={action} className="mt-6">
-            {!submit && (
-              <p role="status" className="mb-4 text-sm text-slate-600">
-                El registro todavía no está habilitado.
-              </p>
-            )}
-            <fieldset disabled={!submit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="mt-6">
+            <fieldset disabled={pending} className="space-y-4">
               <label className="block text-sm font-semibold text-[#102A43]">
                 Nombre completo
                 <input
@@ -76,9 +109,9 @@ export default function RegisterStudentForm({ submit }: { submit?: AuthAction })
                   className={inputClass}
                 />
               </label>
-              {state.error && (
+              {error && (
                 <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
-                  {state.error}
+                  {error}
                 </p>
               )}
               <button
@@ -94,7 +127,7 @@ export default function RegisterStudentForm({ submit }: { submit?: AuthAction })
           href="/login"
           className="mt-5 block text-center text-sm font-semibold text-[#1769AA] hover:underline"
         >
-          {state.message ? 'Iniciar sesión' : 'Ya tengo una cuenta'}
+          {message ? 'Iniciar sesión' : 'Ya tengo una cuenta'}
         </Link>
       </section>
     </main>
