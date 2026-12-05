@@ -1,0 +1,441 @@
+import 'server-only'
+import { FieldValue } from 'firebase-admin/firestore'
+import { getAdminAuth, getAdminFirestore } from '@/lib/firebase/admin'
+import { HttpError, requireRoles, type ServerActor } from '@/lib/firebase/server-auth'
+import { isAppRole, type AppRole } from '@/shared/types/roles'
+import {
+  ACCOUNT_STATUSES,
+  ATTENDANCE_ORIGINS,
+  ATTENDANCE_STATUSES,
+  NOTIFICATION_TYPES,
+  isAccountStatus,
+  isAttendanceOrigin,
+  isAttendanceStatus,
+  isNotificationType,
+  type AccountStatus,
+  type AttendanceOrigin,
+  type AttendanceStatus,
+  type NotificationType,
+} from '@/shared/models/academic'
+import {
+  ATTENDANCE_SETTINGS_DOC,
+  COLLECTIONS,
+  SETTINGS_COLLECTION,
+} from '@/shared/models/collections'
+import { assertIdPart, attendanceDocId, enrollmentDocId, sessionDocId } from '@/shared/models/ids'
+
+const ADMIN_ONLY: readonly AppRole[] = ['administrador']
+const STAFF: readonly AppRole[] = ['administrador', 'docente']
+
+function badRequest(message: string): never {
+  throw new HttpError(400, 'invalid-argument', message)
+}
+
+function notFound(message: string): never {
+  throw new HttpError(404, 'not-found', message)
+}
+
+function conflict(message: string): never {
+  throw new HttpError(409, 'conflict', message)
+}
+
+function assertDate(value: unknown, label: string): Date {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+    badRequest(`${label} no es una fecha válida.`)
+  }
+  return value
+}
+
+function assertText(value: unknown, label: string, max = 200): string {
+  if (typeof value !== 'string') badRequest(`${label} es obligatorio.`)
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > max) {
+    badRequest(`${label} debe tener entre 1 y ${max} caracteres.`)
+  }
+  return trimmed
+}
+
+function courseOf(snapshot: { data: () => Record<string, unknown> | undefined }): string {
+  const data = snapshot.data()
+  const courseId = data?.courseId
+  if (typeof courseId !== 'string' || !courseId) {
+    throw new HttpError(409, 'invalid-document', 'El horario no tiene un curso válido.')
+  }
+  return courseId
+}
+
+/**
+ * Cambia el rol y el estado de un usuario.
+ *
+ * El documento se actualiza primero: la autorización depende de los custom
+ * claims, así que nunca se concede un privilegio que la auditoría no registre.
+ * La operación es idempotente y se puede reintentar sin efectos dobles.
+ */
+export async function assignUserRole(
+  actor: ServerActor,
+  input: { uid: string; role: AppRole; status: AccountStatus },
+): Promise<{ uid: string; role: AppRole; status: AccountStatus }> {
+  requireRoles(actor, ADMIN_ONLY)
+
+  if (!isAppRole(input.role) || !isAccountStatus(input.status)) {
+    badRequest('El rol o el estado no son válidos.')
+  }
+
+  const uid = assertIdPart(input.uid, 'uid')
+  const db = getAdminFirestore()
+  const userRef = db.collection(COLLECTIONS.users).doc(uid)
+
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(userRef)
+    if (!snapshot.exists) notFound('El usuario no existe.')
+    transaction.update(userRef, {
+      role: input.role,
+      status: input.status,
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+  })
+
+  const auth = getAdminAuth()
+  await auth.setCustomUserClaims(uid, { role: input.role })
+  await auth.revokeRefreshTokens(uid)
+
+  return { uid, role: input.role, status: input.status }
+}
+
+export async function createCourse(
+  actor: ServerActor,
+  input: {
+    courseId?: string
+    code: string
+    name: string
+    period: string
+    cycle?: string
+    section?: string
+    teacherUid: string
+  },
+): Promise<{ id: string }> {
+  requireRoles(actor, ADMIN_ONLY)
+
+  const db = getAdminFirestore()
+  const code = assertText(input.code, 'El código', 40)
+  const name = assertText(input.name, 'El nombre', 160)
+  const period = assertText(input.period, 'El periodo', 20)
+  const teacherUid = assertIdPart(input.teacherUid, 'teacherUid')
+
+  const teacher = await db.collection(COLLECTIONS.teachers).doc(teacherUid).get()
+  if (!teacher.exists) notFound('El docente no existe.')
+
+  const collection = db.collection(COLLECTIONS.courses)
+  const ref = input.courseId
+    ? collection.doc(assertIdPart(input.courseId, 'courseId'))
+    : collection.doc()
+
+  try {
+    await ref.create({
+      code,
+      name,
+      period,
+      cycle: input.cycle?.trim() ?? '',
+      section: input.section?.trim() ?? '',
+      teacherUid,
+      status: 'activo',
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+  } catch (error) {
+    if ((error as { code?: number | string }).code === 6) {
+      conflict('Ya existe un curso con ese identificador.')
+    }
+    throw error
+  }
+
+  return { id: ref.id }
+}
+
+/**
+ * Matricula a un estudiante. El ID determinista hace que un reintento no
+ * duplique la matrícula y que una matrícula retirada pueda reactivarse.
+ */
+export async function enrollStudent(
+  actor: ServerActor,
+  input: { courseId: string; studentId: string },
+): Promise<{ id: string; created: boolean; reactivated: boolean }> {
+  requireRoles(actor, ADMIN_ONLY)
+
+  const courseId = assertIdPart(input.courseId, 'courseId')
+  const studentId = assertIdPart(input.studentId, 'studentId')
+  const id = enrollmentDocId(courseId, studentId)
+  const db = getAdminFirestore()
+
+  return db.runTransaction(async (transaction) => {
+    const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
+    if (!courseSnapshot.exists) notFound('El curso no existe.')
+    const teacherUid = courseSnapshot.data()?.teacherUid
+    if (typeof teacherUid !== 'string' || !teacherUid) {
+      notFound('El curso no tiene docente asignado.')
+    }
+
+    const studentSnapshot = await transaction.get(
+      db.collection(COLLECTIONS.students).doc(studentId),
+    )
+    if (!studentSnapshot.exists) notFound('El estudiante no existe.')
+
+    const enrollmentRef = db.collection(COLLECTIONS.enrollments).doc(id)
+    const enrollmentSnapshot = await transaction.get(enrollmentRef)
+
+    if (enrollmentSnapshot.exists) {
+      const status = enrollmentSnapshot.data()?.status
+      if (status === 'activo') return { id, created: false, reactivated: false }
+      transaction.update(enrollmentRef, {
+        status: 'activo',
+        teacherUid,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+      return { id, created: false, reactivated: true }
+    }
+
+    transaction.set(enrollmentRef, {
+      courseId,
+      studentId,
+      teacherUid,
+      status: 'activo',
+      enrolledAt: FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    return { id, created: true, reactivated: false }
+  })
+}
+
+/**
+ * Abre la sesión de una ocurrencia concreta. Una sola sesión por horario y día
+ * gracias al ID determinista; repetir la llamada devuelve la existente.
+ */
+export async function openSession(
+  actor: ServerActor,
+  input: { scheduleId: string; dateKey: string; startsAt: Date; closesAt: Date },
+): Promise<{ id: string; created: boolean; status: string }> {
+  requireRoles(actor, STAFF)
+
+  const scheduleId = assertIdPart(input.scheduleId, 'scheduleId')
+  const id = sessionDocId(scheduleId, input.dateKey)
+  const startsAt = assertDate(input.startsAt, 'startsAt')
+  const closesAt = assertDate(input.closesAt, 'closesAt')
+  if (closesAt.getTime() <= startsAt.getTime()) {
+    badRequest('El cierre debe ser posterior al inicio.')
+  }
+
+  const db = getAdminFirestore()
+
+  return db.runTransaction(async (transaction) => {
+    const scheduleSnapshot = await transaction.get(
+      db.collection(COLLECTIONS.schedules).doc(scheduleId),
+    )
+    if (!scheduleSnapshot.exists) notFound('El horario no existe.')
+
+    const courseId = courseOf(scheduleSnapshot)
+    const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
+    if (!courseSnapshot.exists) notFound('El curso del horario no existe.')
+
+    const course = courseSnapshot.data() ?? {}
+    if (actor.role === 'docente' && course.teacherUid !== actor.uid) {
+      throw new HttpError(403, 'forbidden', 'No eres el docente responsable de este curso.')
+    }
+    if (typeof course.teacherUid !== 'string' || !course.teacherUid) {
+      notFound('El curso no tiene docente asignado.')
+    }
+
+    const sessionRef = db.collection(COLLECTIONS.sessions).doc(id)
+    const sessionSnapshot = await transaction.get(sessionRef)
+    if (sessionSnapshot.exists) {
+      const status = sessionSnapshot.data()?.status
+      return { id, created: false, status: typeof status === 'string' ? status : 'desconocido' }
+    }
+
+    transaction.set(sessionRef, {
+      courseId,
+      scheduleId,
+      teacherUid: course.teacherUid,
+      dateKey: input.dateKey,
+      startsAt,
+      closesAt,
+      status: 'activa',
+      openedBy: actor.uid,
+      closedAt: null,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+
+    return { id, created: true, status: 'activa' }
+  })
+}
+
+export async function closeSession(
+  actor: ServerActor,
+  sessionId: string,
+): Promise<{ id: string; changed: boolean }> {
+  requireRoles(actor, STAFF)
+
+  const id = assertIdPart(sessionId, 'sessionId')
+  const db = getAdminFirestore()
+
+  return db.runTransaction(async (transaction) => {
+    const sessionRef = db.collection(COLLECTIONS.sessions).doc(id)
+    const sessionSnapshot = await transaction.get(sessionRef)
+    if (!sessionSnapshot.exists) notFound('La sesión no existe.')
+
+    const courseId = sessionSnapshot.data()?.courseId
+    if (typeof courseId !== 'string') notFound('La sesión no tiene curso asociado.')
+
+    const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
+    if (!courseSnapshot.exists) notFound('El curso no existe.')
+
+    if (actor.role === 'docente' && courseSnapshot.data()?.teacherUid !== actor.uid) {
+      throw new HttpError(403, 'forbidden', 'No eres el docente responsable de este curso.')
+    }
+
+    if (sessionSnapshot.data()?.status === 'cerrada') {
+      return { id, changed: false }
+    }
+
+    transaction.update(sessionRef, {
+      status: 'cerrada',
+      closedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    return { id, changed: true }
+  })
+}
+
+/**
+ * Registra asistencia desde el servidor. Los estudiantes no pueden escribir
+ * esta colección: el ID determinista impide duplicados y el curso se verifica
+ * contra el docente autenticado.
+ */
+export async function markAttendance(
+  actor: ServerActor,
+  input: {
+    sessionId: string
+    studentId: string
+    status: AttendanceStatus
+    origin: AttendanceOrigin
+  },
+): Promise<{ id: string; created: boolean }> {
+  requireRoles(actor, STAFF)
+
+  if (!isAttendanceStatus(input.status) || !isAttendanceOrigin(input.origin)) {
+    badRequest('El estado o el origen de la asistencia no son válidos.')
+  }
+
+  const sessionId = assertIdPart(input.sessionId, 'sessionId')
+  const studentId = assertIdPart(input.studentId, 'studentId')
+  const id = attendanceDocId(sessionId, studentId)
+  const db = getAdminFirestore()
+
+  return db.runTransaction(async (transaction) => {
+    const sessionSnapshot = await transaction.get(
+      db.collection(COLLECTIONS.sessions).doc(sessionId),
+    )
+    if (!sessionSnapshot.exists) notFound('La sesión no existe.')
+
+    const session = sessionSnapshot.data() ?? {}
+    const courseId = session.courseId
+    if (typeof courseId !== 'string') notFound('La sesión no tiene curso asociado.')
+    if (session.status === 'cerrada') conflict('La sesión ya está cerrada.')
+
+    const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
+    if (!courseSnapshot.exists) notFound('El curso no existe.')
+
+    const course = courseSnapshot.data() ?? {}
+    if (actor.role === 'docente' && course.teacherUid !== actor.uid) {
+      throw new HttpError(403, 'forbidden', 'No eres el docente responsable de este curso.')
+    }
+    if (typeof course.teacherUid !== 'string' || !course.teacherUid) {
+      notFound('El curso no tiene docente asignado.')
+    }
+
+    const enrollmentSnapshot = await transaction.get(
+      db.collection(COLLECTIONS.enrollments).doc(enrollmentDocId(courseId, studentId)),
+    )
+    if (!enrollmentSnapshot.exists || enrollmentSnapshot.data()?.status !== 'activo') {
+      conflict('El estudiante no está matriculado en este curso.')
+    }
+
+    const attendanceRef = db.collection(COLLECTIONS.attendance).doc(id)
+    const attendanceSnapshot = await transaction.get(attendanceRef)
+    if (attendanceSnapshot.exists) {
+      return { id, created: false }
+    }
+
+    transaction.set(attendanceRef, {
+      sessionId,
+      courseId,
+      studentId,
+      teacherUid: course.teacherUid,
+      status: input.status,
+      origin: input.origin,
+      markedAt: FieldValue.serverTimestamp(),
+      validatedBy: actor.uid,
+      createdAt: FieldValue.serverTimestamp(),
+    })
+
+    return { id, created: true }
+  })
+}
+
+export async function createNotification(
+  actor: ServerActor,
+  input: { userUid: string; title: string; body: string; type?: NotificationType },
+): Promise<{ id: string }> {
+  requireRoles(actor, ADMIN_ONLY)
+
+  const userUid = assertIdPart(input.userUid, 'userUid')
+  const title = assertText(input.title, 'El título', 120)
+  const body = assertText(input.body, 'El mensaje', 2000)
+  const type = input.type ?? 'sistema'
+  if (!isNotificationType(type)) badRequest('El tipo de notificación no es válido.')
+
+  const db = getAdminFirestore()
+  const ref = db.collection(COLLECTIONS.notifications).doc()
+  await ref.create({
+    userUid,
+    title,
+    body,
+    type,
+    read: false,
+    createdAt: FieldValue.serverTimestamp(),
+  })
+
+  return { id: ref.id }
+}
+
+export async function updateAttendanceSettings(
+  actor: ServerActor,
+  input: { presentMinutes: number; lateMinutes: number; qrWindowSeconds: number },
+): Promise<void> {
+  requireRoles(actor, ADMIN_ONLY)
+
+  const values = [input.presentMinutes, input.lateMinutes, input.qrWindowSeconds]
+  if (values.some((value) => !Number.isInteger(value) || value < 1 || value > 120)) {
+    badRequest('Las duraciones deben ser enteros entre 1 y 120.')
+  }
+
+  const db = getAdminFirestore()
+  await db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).set(
+    {
+      presentMinutes: input.presentMinutes,
+      lateMinutes: input.lateMinutes,
+      qrWindowSeconds: input.qrWindowSeconds,
+      timezone: 'America/Lima',
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true },
+  )
+}
+
+export const ADMIN_COMMAND_CONSTANTS = {
+  accountStatuses: ACCOUNT_STATUSES,
+  attendanceStatuses: ATTENDANCE_STATUSES,
+  attendanceOrigins: ATTENDANCE_ORIGINS,
+  notificationTypes: NOTIFICATION_TYPES,
+} as const

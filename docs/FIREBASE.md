@@ -27,16 +27,16 @@ Los nombres de las variables públicas están en `.env.example`. Los valores se 
 
 Comprobado el 2026-12-05 sin crear usuarios ni escribir datos:
 
-| Comprobación | Resultado |
-|---|---|
-| Proyecto | `asiste-qr-35ddb` (coincide con el SDK oficial de la app web) |
-| App web | `ASISTE QR WEB`, appId `1:661049249393:web:37bf84b3fbc2fc598595d0` |
-| `authDomain` / `storageBucket` | Coinciden con la configuración registrada |
-| `.env.local` | 6 variables `NEXT_PUBLIC_FIREBASE_*`; ignorado por Git |
-| SDK del navegador | Inicializa y llega a `identitytoolkit.googleapis.com` |
-| Authentication | **Sin inicializar**: responde `400 CONFIGURATION_NOT_FOUND` |
-| Firestore | **Sin crear**: la API está deshabilitada en el proyecto |
-| Hosting | Sin desplegar (`/__/firebase/init.json` → 404) |
+| Comprobación                   | Resultado                                                          |
+| ------------------------------ | ------------------------------------------------------------------ |
+| Proyecto                       | `asiste-qr-35ddb` (coincide con el SDK oficial de la app web)      |
+| App web                        | `ASISTE QR WEB`, appId `1:661049249393:web:37bf84b3fbc2fc598595d0` |
+| `authDomain` / `storageBucket` | Coinciden con la configuración registrada                          |
+| `.env.local`                   | 6 variables `NEXT_PUBLIC_FIREBASE_*`; ignorado por Git             |
+| SDK del navegador              | Inicializa y llega a `identitytoolkit.googleapis.com`              |
+| Authentication                 | **Sin inicializar**: responde `400 CONFIGURATION_NOT_FOUND`        |
+| Firestore                      | **Sin crear**: la API está deshabilitada en el proyecto            |
+| Hosting                        | Sin desplegar (`/__/firebase/init.json` → 404)                     |
 
 Mientras Authentication no se active en la consola, cualquier inicio de sesión devuelve
 `auth/configuration-not-found`. La interfaz ya muestra ese estado con un mensaje claro.
@@ -60,3 +60,37 @@ Mientras Authentication no se active en la consola, cualquier inicio de sesión 
 ## Pruebas e implementación
 
 Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sensibles deben verificar identidad, ámbito y datos de entrada en servidor. [Emulator Suite](https://firebase.google.com/docs/emulator-suite/install_and_configure) · [Reglas de Firestore](https://firebase.google.com/docs/firestore/security/rules-conditions)
+
+## Fase 2: modelo, servidor y reglas
+
+- El modelo completo está en `src/shared/models/` y documentado en
+  [DATABASE.md](DATABASE.md).
+- `src/lib/firebase/admin.ts` inicializa `firebase-admin` solo en servidor, con
+  `FIREBASE_SERVICE_ACCOUNT_JSON` (o credenciales por defecto) y detección
+  automática del emulador.
+- `src/lib/firebase/server-auth.ts` verifica el ID token y toma el rol del custom
+  claim `role`; nunca de datos enviados por el cliente.
+- `src/modules/academic/services/admin-commands.ts` concentra las mutaciones
+  privilegiadas con transacciones y verificación explícita de rol y ámbito.
+- `firestore.rules` cubre las nueve colecciones: lectura acotada por rol y
+  relación académica, escritura del cliente denegada en catálogo, matrículas,
+  sesiones y asistencia.
+- `firestore.indexes.json` declara los índices de las consultas implementadas.
+- `GET /api/session` devuelve la identidad verificada y el rol del token.
+
+### Verificación local (sin costo)
+
+```bash
+pnpm test:rules    # 28 pruebas de Security Rules en el emulador
+pnpm test:server   # 10 pruebas de operaciones privilegiadas en el emulador
+pnpm emulators:demo # siembra datos DEMO y custom claims (solo demo-*)
+```
+
+Los scripts se niegan a ejecutarse contra el proyecto real: el sembrado exige un
+ID `demo-*` y los emuladores no acceden a servicios no emulados.
+
+### Pendiente de autorización
+
+Desplegar reglas e índices (`firebase deploy --only firestore`) y crear las
+cuentas de docente/administrador queda pendiente hasta que la consola esté
+activada y el usuario lo autorice.

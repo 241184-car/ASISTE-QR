@@ -1,32 +1,68 @@
-# Modelo de datos de ASISTE QR
+# Modelo de datos de ASISTE QR (Firestore)
 
-El esquema siguiente se propone para Cloud Firestore. El repositorio aún no escribe estos documentos. Los [esquemas históricos](../src/migrations/) permiten interpretar datos anteriores durante una recuperación autorizada.
+Implementado en la Fase 2. Los tipos viven en `src/shared/models/` y la capa de acceso en `src/modules/academic/services/`.
 
-| Colección o ruta prevista | Entidades y relaciones |
-| --- | --- |
-| `users/{uid}` | Cuenta de aplicación asociada al UID de Firebase Auth, estado y rol |
-| `students/{id}`, `teachers/{id}` | Perfil académico asociado a `userUid`; código institucional, nombre y estado |
-| `courses/{id}` | Código, nombre, periodo, ciclo, sección, estado y docente responsable |
-| `enrollments/{courseId}_{studentId}` | Estudiante, curso, vigencia y estado de matrícula |
-| `schedules/{id}`, `calendarExceptions/{id}` | Horarios, aula, recurrencia y excepciones del calendario académico |
-| `sessions/{id}` | Curso, horario de origen, responsable, inicio, cierre, estado y resultado de automatización |
-| `sessions/{id}/qrTokens/{tokenId}` | Hash del token, expiración y revocación. Acceso restringido al backend |
-| `sessions/{id}/attendance/{studentId}` | Estudiante, curso, estado, hora, origen y referencia de validación |
-| `users/{uid}/notifications/{id}` | Notificación privada, tipo y estado de lectura |
-| `auditLogs/{id}`, `automationRuns/{id}` | Cambios auditados e historial de ejecuciones |
-| `settings/attendance` | Duraciones, anticipación y habilitación de automatización |
-| `media/{id}` | Referencia a un objeto en Storage con propietario y metadatos |
+## Colecciones
 
-Eventos e inscripciones a eventos forman parte del dominio histórico. Su activación y prioridad se confirmarán durante la reconstrucción.
+| Ruta                                 | Campos principales                                                                                          | Notas                                               |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `users/{uid}`                        | `uid`, `fullName`, `email`, `role`, `status`, `emailVerified`, `legacyId`, `createdAt`, `updatedAt`         | Perfil de aplicación. **Nunca guarda contraseñas.** |
+| `students/{uid}`                     | `uid`, `code`, `fullName`, `email`, `program`, `status`, `legacyId`                                         | Perfil académico. El ID es el UID de Auth.          |
+| `teachers/{uid}`                     | `uid`, `code`, `fullName`, `email`, `department`, `status`, `legacyId`                                      | Igual que `students`.                               |
+| `courses/{courseId}`                 | `code`, `name`, `period`, `cycle`, `section`, `teacherUid`, `status`                                        | Catálogo legible por usuarios autenticados.         |
+| `enrollments/{courseId}_{studentId}` | `courseId`, `studentId`, `teacherUid`, `status`, `enrolledAt`                                               | ID determinista → sin matrículas duplicadas.        |
+| `schedules/{scheduleId}`             | `courseId`, `dayOfWeek` (0=domingo), `startTime`, `endTime`, `classroom`, `validFrom`, `validTo`, `status`  |                                                     |
+| `sessions/{scheduleId}_{dateKey}`    | `courseId`, `scheduleId`, `teacherUid`, `dateKey`, `startsAt`, `closesAt`, `status`, `openedBy`, `closedAt` | ID determinista → una sesión por horario y día.     |
+| `attendance/{sessionId}_{studentId}` | `sessionId`, `courseId`, `studentId`, `teacherUid`, `status`, `origin`, `markedAt`, `validatedBy`           | ID determinista → sin asistencias duplicadas.       |
+| `notifications/{notificationId}`     | `userUid`, `title`, `body`, `type`, `read`, `createdAt`                                                     | Privadas por usuario.                               |
+| `settings/attendance`                | `presentMinutes`, `lateMinutes`, `qrWindowSeconds`, `timezone`                                              | Solo lectura desde el cliente.                      |
 
-## Integridad y acceso
+`teacherUid` se desnormaliza en matrículas, sesiones y asistencias para que las
+reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 
-- Conservar los UUID académicos cuando se importen datos. Mantener la correspondencia entre la identidad anterior y el UID de Auth.
-- Validar el rol y el ámbito del curso en cada operación privilegiada. Mantener separadas las cuentas administrativas del sistema anterior y el rol administrador de aplicación.
-- Generar una sola sesión por horario y ocurrencia. Registrar como máximo una asistencia por sesión y estudiante. El registro y el cierre deben coordinarse mediante transacciones o escrituras idempotentes.
-- Las asistencias se clasifican como presente, tardanza, ausente o justificado. Las correcciones quedan auditadas y los cierres repetidos preservan los registros existentes.
-- Definir los índices conforme se implementen consultas reales. Mantener las marcas de tiempo como instantes y aplicar `America/Lima` en las vistas y reglas académicas.
+## Autorización
 
-Los archivos históricos y datos de ensayo quedan fuera de la ejecución de Next.js. La recuperación de registros de Figma Cloud o del origen anterior requiere acceso autorizado, inventario y validación de relaciones y archivos.
+- El rol efectivo proviene **solo** del custom claim `role` del token
+  (`request.auth.token.role`). El campo `users.role` es informativo y no concede
+  permisos por sí mismo.
+- Los claims se asignan únicamente desde el servidor con
+  `adminSetUserRole()` (`firebase-admin`), que además revoca los refresh tokens.
+- Todas las escrituras de catálogo, matrículas, sesiones y asistencias están
+  denegadas al cliente (`allow write: if false`) y se ejecutan en Route Handlers
+  con Admin SDK.
+- El registro público solo puede crear `users/{uid}` con rol `estudiante` y el
+  correo del token; no puede fijar roles ni `emailVerified`.
+- Un estudiante solo lee sus propias matrículas y asistencias. Un docente lee las
+  de los cursos donde es `teacherUid`.
 
-El ensayo anterior del 4 de diciembre de 2026 verificó el esquema PostgreSQL y el almacenamiento con datos sintéticos. No importó datos académicos reales y dejó pendiente el inventario de Figma Cloud. El ZIP existente se conserva porque el historial visible de Git no cubre todas sus rutas.
+## Operaciones críticas
+
+`src/modules/academic/services/admin-commands.ts` implementa, con transacciones:
+
+- `assignUserRole` — administrador; actualiza el documento y luego los claims.
+- `createCourse` — administrador.
+- `enrollStudent` — administrador; idempotente y con reactivación.
+- `openSession` / `closeSession` — administrador o docente titular.
+- `markAttendance` — administrador o docente titular; rechaza sesiones cerradas y
+  estudiantes no matriculados; no sobrescribe registros existentes.
+- `createNotification` y `updateAttendanceSettings` — administrador.
+
+El Admin SDK omite las Security Rules, por lo que cada función verifica el rol
+del actor y el ámbito del curso de forma explícita antes de escribir.
+
+## Índices
+
+`firestore.indexes.json` declara los índices compuestos de las consultas
+implementadas: cursos por docente, matrículas por estudiante/curso, horarios por
+curso, sesiones por curso y fecha, asistencias por sesión/estudiante/curso,
+notificaciones por usuario y fecha, usuarios por rol/estado y perfiles por estado.
+
+## Emuladores y datos DEMO
+
+- `pnpm emulators` inicia Auth (9099) y Firestore (8080) con el proyecto
+  `demo-asiste-qr`.
+- `pnpm test:rules` ejecuta `tests/firestore-rules.test.mjs` en el emulador.
+- `pnpm emulators:demo` siembra datos DEMO y asigna custom claims en el emulador
+  de Auth. El script se niega a ejecutarse si el proyecto no empieza por `demo-`.
+
+Ningún script de esta fase escribe en el proyecto real `asiste-qr-35ddb`.

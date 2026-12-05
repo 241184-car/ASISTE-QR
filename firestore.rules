@@ -2,64 +2,169 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------------
+    // Identidad y roles
+    // El rol SIEMPRE proviene del custom claim emitido por el Admin SDK.
+    // Nunca se confía en el rol guardado en `users` ni en datos del cliente.
+    // ---------------------------------------------------------------------
     function signedIn() {
       return request.auth != null;
     }
 
-    function profilePath(uid) {
-      return /databases/$(database)/documents/users/$(uid);
+    function currentUid() {
+      return request.auth.uid;
+    }
+
+    function role() {
+      return request.auth != null ? request.auth.token.role : null;
     }
 
     function isAdmin() {
-      return signedIn()
-        && exists(profilePath(request.auth.uid))
-        && get(profilePath(request.auth.uid)).data.role == 'administrador';
+      return signedIn() && role() == 'administrador';
+    }
+
+    function isTeacher() {
+      return signedIn() && role() == 'docente';
+    }
+
+    function isStaff() {
+      return isAdmin() || isTeacher();
     }
 
     function isKnownRole(value) {
       return value in ['administrador', 'docente', 'estudiante'];
     }
 
-    function editableFields() {
-      return ['uid', 'fullName', 'email', 'role', 'status', 'emailVerified', 'createdAt', 'updatedAt'];
+    function isKnownStatus(value) {
+      return value in ['activo', 'inactivo', 'suspendido'];
     }
 
-    // Perfil de aplicación. El rol se crea SIEMPRE como estudiante desde el
-    // registro público; docente y administrador se asignan desde el servidor.
-    match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+    // ---------------------------------------------------------------------
+    // Perfil de aplicación
+    // ---------------------------------------------------------------------
+    match /users/{userId} {
+      function isSelf() {
+        return signedIn() && currentUid() == userId;
+      }
 
-      allow create: if signedIn()
-        && request.auth.uid == uid
-        && request.resource.data.uid == uid
+      function allowedFields() {
+        return [
+          'uid', 'fullName', 'email', 'role', 'status', 'emailVerified',
+          'legacyId', 'createdAt', 'updatedAt'
+        ];
+      }
+
+      allow read: if isSelf() || isAdmin();
+
+      // El registro público solo puede crearse a sí mismo como estudiante.
+      allow create: if isSelf()
+        && request.resource.data.uid == userId
         && request.resource.data.email == request.auth.token.email
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 120
         && request.resource.data.role == 'estudiante'
         && request.resource.data.status == 'activo'
         && request.resource.data.emailVerified == false
-        && request.resource.data.keys().hasOnly(editableFields());
+        && request.resource.data.keys().hasOnly(allowedFields());
 
-      allow update: if signedIn() && (
-        (
-          request.auth.uid == uid
-          && request.resource.data.uid == resource.data.uid
-          && request.resource.data.email == resource.data.email
-          && request.resource.data.role == resource.data.role
-          && request.resource.data.status == resource.data.status
-          && request.resource.data.emailVerified == resource.data.emailVerified
-          && request.resource.data.keys().hasOnly(editableFields())
-        )
-        || (
-          isAdmin()
-          && request.resource.data.uid == resource.data.uid
-          && isKnownRole(request.resource.data.role)
-          && request.resource.data.keys().hasOnly(editableFields())
-        )
-      );
+      // El usuario solo puede editar su nombre visible.
+      allow update: if isSelf()
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 120
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'updatedAt']);
+
+      // Un administrador puede corregir el perfil, pero no cambiar la identidad.
+      allow update: if isAdmin()
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && isKnownRole(request.resource.data.role)
+        && isKnownStatus(request.resource.data.status)
+        && request.resource.data.keys().hasOnly(allowedFields());
 
       allow delete: if isAdmin();
     }
 
-    // Todo lo demás permanece cerrado hasta implementar su fase.
+    // ---------------------------------------------------------------------
+    // Perfiles académicos (creados y modificados solo desde el servidor)
+    // ---------------------------------------------------------------------
+    match /students/{studentId} {
+      allow read: if signedIn() && (currentUid() == studentId || isStaff());
+      allow write: if false;
+    }
+
+    match /teachers/{teacherId} {
+      allow read: if signedIn() && (currentUid() == teacherId || isStaff());
+      allow write: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Catálogo académico: lectura para cualquier sesión autenticada.
+    // Las escrituras pasan exclusivamente por Route Handlers con Admin SDK.
+    // ---------------------------------------------------------------------
+    match /courses/{courseId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /schedules/{scheduleId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /sessions/{sessionId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Matrículas: el estudiante ve las suyas, el docente las de sus cursos.
+    // `teacherUid` está desnormalizado para evitar get() en las consultas.
+    // ---------------------------------------------------------------------
+    match /enrollments/{enrollmentId} {
+      allow read: if signedIn() && (
+        isAdmin()
+        || resource.data.studentId == currentUid()
+        || resource.data.teacherUid == currentUid()
+      );
+      allow write: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Asistencia: solo lectura. Ningún estudiante (ni docente) escribe aquí
+    // directamente; el registro se hace en el servidor con QR validado.
+    // ---------------------------------------------------------------------
+    match /attendance/{attendanceId} {
+      allow read: if signedIn() && (
+        isAdmin()
+        || resource.data.studentId == currentUid()
+        || resource.data.teacherUid == currentUid()
+      );
+      allow write: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Notificaciones privadas
+    // ---------------------------------------------------------------------
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && (isAdmin() || resource.data.userUid == currentUid());
+      allow create, delete: if false;
+      allow update: if signedIn()
+        && resource.data.userUid == currentUid()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+    }
+
+    // ---------------------------------------------------------------------
+    // Configuración académica (solo lectura desde el cliente)
+    // ---------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // Todo lo no declarado permanece cerrado.
     match /{document=**} {
       allow read, write: if false;
     }

@@ -1,6 +1,6 @@
 # ASISTE QR
 
-Sistema de asistencia académica de la Universidad Nacional Micaela Bastidas. La aplicación usa Next.js 16, React, TypeScript y Tailwind CSS. La integración con Firebase está en preparación.
+Sistema de asistencia académica de la Universidad Nacional Micaela Bastidas. La aplicación usa Next.js 16, React, TypeScript y Tailwind CSS. La autenticación y el modelo de datos de Firebase están implementados y verificados en los emuladores; falta activar Authentication y Firestore en la consola.
 
 ## Desarrollo local
 
@@ -11,13 +11,22 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-`/` redirige a `/login`. También están disponibles `/registro`, `/panel` y `/recuperar/[token]`. Los formularios de cuenta están deshabilitados mientras se implementa la autenticación. Las variables públicas de `.env.example` pueden quedar vacías para navegar y compilar.
+`/` redirige a `/login`. También están disponibles `/registro`, `/panel` y `/recuperar/[token]`. Los formularios de cuenta usan Firebase Authentication y muestran un mensaje claro cuando el servicio aún no está activado. Las variables públicas de `.env.example` pueden quedar vacías para navegar y compilar.
 
 ```sh
 pnpm typecheck
 pnpm verify
 pnpm build
 pnpm start
+```
+
+Las reglas y las operaciones de servidor se prueban contra los emuladores, sin
+cuota real:
+
+```sh
+pnpm test:rules
+pnpm test:server
+pnpm emulators:demo
 ```
 
 ## Documentación

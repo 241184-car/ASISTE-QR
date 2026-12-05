@@ -1,0 +1,16 @@
+export const COLLECTIONS = {
+  users: 'users',
+  students: 'students',
+  teachers: 'teachers',
+  courses: 'courses',
+  enrollments: 'enrollments',
+  schedules: 'schedules',
+  sessions: 'sessions',
+  attendance: 'attendance',
+  notifications: 'notifications',
+} as const
+
+export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS]
+
+export const SETTINGS_COLLECTION = 'settings'
+export const ATTENDANCE_SETTINGS_DOC = 'attendance'

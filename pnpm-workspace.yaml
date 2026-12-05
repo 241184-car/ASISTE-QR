@@ -17,3 +17,9 @@ minimumReleaseAge: 0
 # Skip the automatic install-before-run check; dependencies are installed once
 # with `pnpm install`.
 verifyDepsBeforeRun: false
+
+# Estos paquetes publican scripts de instalación que no son necesarios para el
+# cliente web ni para las pruebas de reglas.
+allowBuilds:
+  '@firebase/util': false
+  protobufjs: false
