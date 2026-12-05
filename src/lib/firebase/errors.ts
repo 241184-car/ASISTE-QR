@@ -31,6 +31,8 @@ export function translateAuthError(error: unknown): string {
         return 'El enlace no es válido o ya fue utilizado.'
       case 'auth/operation-not-allowed':
         return 'El acceso con correo y contraseña no está habilitado.'
+      case 'auth/configuration-not-found':
+        return 'La autenticación aún no está habilitada en Firebase. Un administrador debe activarla en la consola.'
       case 'auth/unauthorized-domain':
         return 'Este dominio no está autorizado en Firebase.'
       default:

@@ -61,7 +61,7 @@ export default function RegisterStudentForm() {
             {message}
           </p>
         ) : (
-          <form onSubmit={handleSubmit} className="mt-6">
+          <form method="post" onSubmit={handleSubmit} className="mt-6">
             <fieldset disabled={pending} className="space-y-4">
               <label className="block text-sm font-semibold text-[#102A43]">
                 Nombre completo

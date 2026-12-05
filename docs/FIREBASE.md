@@ -23,6 +23,32 @@ No se desplegarán mientras el proyecto permanezca en Spark. La documentación o
 
 Los nombres de las variables públicas están en `.env.example`. Los valores se copian desde la consola de Firebase. La inicialización opcional de App Check usa reCAPTCHA Enterprise, que tiene **10,000 evaluaciones gratuitas al mes**; por eso se activa solo en endpoints sensibles. Las credenciales de servidor deben permanecer fuera de las variables `NEXT_PUBLIC_*`.
 
+## Estado verificado de la conexión
+
+Comprobado el 2026-12-05 sin crear usuarios ni escribir datos:
+
+| Comprobación | Resultado |
+|---|---|
+| Proyecto | `asiste-qr-35ddb` (coincide con el SDK oficial de la app web) |
+| App web | `ASISTE QR WEB`, appId `1:661049249393:web:37bf84b3fbc2fc598595d0` |
+| `authDomain` / `storageBucket` | Coinciden con la configuración registrada |
+| `.env.local` | 6 variables `NEXT_PUBLIC_FIREBASE_*`; ignorado por Git |
+| SDK del navegador | Inicializa y llega a `identitytoolkit.googleapis.com` |
+| Authentication | **Sin inicializar**: responde `400 CONFIGURATION_NOT_FOUND` |
+| Firestore | **Sin crear**: la API está deshabilitada en el proyecto |
+| Hosting | Sin desplegar (`/__/firebase/init.json` → 404) |
+
+Mientras Authentication no se active en la consola, cualquier inicio de sesión devuelve
+`auth/configuration-not-found`. La interfaz ya muestra ese estado con un mensaje claro.
+
+### Activación pendiente en la consola
+
+1. **Authentication → Comenzar** y habilitar el proveedor **Correo electrónico/Contraseña**.
+2. **Authentication → Settings → Authorized domains**: añadir `localhost` y el dominio final.
+3. **Authentication → Templates → Password reset**: URL de acción `https://<dominio>/recuperar`.
+4. **Firestore → Crear base de datos** (modo producción, región cercana).
+5. Desplegar `firestore.rules` cuando se autorice.
+
 ## Autenticación (Fase 1)
 
 - Registro público: crea la cuenta en Auth y el documento `users/{uid}` con rol `estudiante`.

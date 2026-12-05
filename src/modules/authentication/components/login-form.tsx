@@ -75,7 +75,7 @@ export default function LoginForm() {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit}>
+      <form method="post" onSubmit={handleSubmit}>
         <fieldset disabled={pending} className="space-y-5">
           <label className="block">
             <span className="mb-2 block text-sm font-semibold text-[#102A43]">

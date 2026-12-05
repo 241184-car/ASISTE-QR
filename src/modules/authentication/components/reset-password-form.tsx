@@ -64,7 +64,7 @@ export default function ResetPasswordForm({ oobCode }: { oobCode: string | null 
 
   return (
     <main className="grid min-h-screen place-items-center bg-[#F3F6F9] px-6 py-10">
-      <form onSubmit={handleSubmit} className="w-full max-w-md">
+      <form method="post" onSubmit={handleSubmit} className="w-full max-w-md">
         <h1 className="text-3xl font-extrabold text-[#102A43]">Restablecer contraseña</h1>
 
         {checking && (
