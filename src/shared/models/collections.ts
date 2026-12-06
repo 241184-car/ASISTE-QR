@@ -11,6 +11,7 @@ export const COLLECTIONS = {
   scheduleAudit: 'scheduleAudit',
   sessions: 'sessions',
   attendance: 'attendance',
+  attendanceAudit: 'attendanceAudit',
   notifications: 'notifications',
   qrRateLimits: 'qrRateLimits',
 } as const

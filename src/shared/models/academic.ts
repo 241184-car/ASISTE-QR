@@ -73,6 +73,11 @@ export type Course = AuditTimestamps & {
   status: CourseStatus
 }
 
+export type EnrollmentPeriod = {
+  startedAt: Date
+  endedAt: Date | null
+}
+
 /**
  * Matrícula. El ID es determinista (`courseId_studentId`) para que Firestore
  * rechace duplicados sin necesidad de consultas previas.
@@ -84,6 +89,7 @@ export type Enrollment = AuditTimestamps & {
   teacherUid: string
   status: EnrollmentStatus
   enrolledAt: Date
+  activePeriods: EnrollmentPeriod[]
 }
 
 /** `dayOfWeek` usa la convención de JavaScript: 0 = domingo … 6 = sábado. */
@@ -131,6 +137,21 @@ export type AttendanceRecord = {
   origin: AttendanceOrigin
   markedAt: Date
   validatedBy: string | null
+  createdAt: Date
+}
+
+export type AttendanceCorrectionAudit = {
+  id: string
+  attendanceId: string
+  sessionId: string
+  courseId: string
+  studentId: string
+  requestId: string
+  previousStatus: AttendanceStatus | 'pendiente'
+  newStatus: AttendanceStatus
+  reason: string
+  actorUid: string
+  actorRole: 'administrador' | 'docente'
   createdAt: Date
 }
 

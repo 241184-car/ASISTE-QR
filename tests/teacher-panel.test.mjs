@@ -118,6 +118,18 @@ async function call(account, query = '', data) {
   return { status: response.status, body: await response.json() }
 }
 
+async function reportCall(account, endpoint, query = '', data) {
+  const response = await fetch(base + endpoint + (query ? '?' + query : ''), {
+    method: data ? 'POST' : 'GET',
+    headers: {
+      ...(account && { Authorization: 'Bearer ' + account.token }),
+      ...(data && { 'Content-Type': 'application/json' }),
+    },
+    body: data ? JSON.stringify(data) : undefined,
+  })
+  return { response, status: response.status }
+}
+
 const stamp = Timestamp.now()
 const courseId = 'curso-docente-' + suffix
 const otherCourseId = 'curso-ajeno-' + suffix
@@ -496,4 +508,115 @@ test('prepara sesiones propias por POST sin aceptar el ámbito enviado por el cl
   assert.equal(session.get('teacherUid'), teacher.uid)
   assert.equal(session.get('automaticallyPrepared'), true)
   assert.equal(session.get('status'), 'activa')
+})
+
+test('protege reportes y exportaciones, genera ausencias y audita correcciones', async () => {
+  const reportScheduleId = 'horario-reporte-' + suffix
+  const reportSessionId = reportScheduleId + '_' + yesterday
+  const activeSince = new Date(`${yesterday}T00:00:00Z`)
+  for (const account of [student1, student2]) {
+    await db
+      .collection('enrollments')
+      .doc(courseId + '_' + account.uid)
+      .update({
+        enrolledAt: Timestamp.fromDate(activeSince),
+        activePeriods: [{ startedAt: Timestamp.fromDate(activeSince), endedAt: null }],
+      })
+  }
+  await db
+    .collection('sessions')
+    .doc(reportSessionId)
+    .set({
+      courseId,
+      scheduleId: reportScheduleId,
+      teacherUid: teacher.uid,
+      dateKey: yesterday,
+      startsAt: new Date(`${yesterday}T09:00:00-05:00`),
+      closesAt: new Date(`${yesterday}T10:00:00-05:00`),
+      status: 'cerrada',
+      openedBy: teacher.uid,
+      closedAt: new Date(`${yesterday}T10:00:00-05:00`),
+      createdAt: stamp,
+      updatedAt: stamp,
+    })
+
+  const filters = new URLSearchParams({
+    fromDate: yesterday,
+    toDate: yesterday,
+    courseId,
+    academicPeriod: '2026-2',
+  }).toString()
+  assert.equal((await reportCall(null, '/api/academic/reports', filters)).status, 401)
+  assert.equal(
+    (await reportCall({ token: 'invalid' }, '/api/academic/reports', filters)).status,
+    401,
+  )
+  for (const account of [student1, suspendedTeacher]) {
+    assert.equal((await reportCall(account, '/api/academic/reports', filters)).status, 403)
+  }
+  assert.equal((await reportCall(otherTeacher, '/api/academic/reports', filters)).status, 403)
+
+  const before = await reportCall(teacher, '/api/academic/reports', filters)
+  assert.equal(before.status, 200)
+  const beforeBody = await before.response.json()
+  assert.equal(beforeBody.summary.eligibleOccurrences, 2)
+  assert.equal(beforeBody.sessions[0].canGenerateAbsences, true)
+  assert.deepEqual(
+    beforeBody.sessions[0].roster.map((row) => row.status),
+    ['pendiente', 'pendiente'],
+  )
+
+  const generated = await reportCall(teacher, '/api/academic/reports', '', {
+    action: 'generate-absences',
+    sessionId: reportSessionId,
+  })
+  assert.equal(generated.status, 200)
+  assert.equal((await generated.response.json()).created, 2)
+
+  const requestId = 'report-correction-' + suffix
+  const corrected = await reportCall(teacher, '/api/academic/reports', '', {
+    action: 'correct-attendance',
+    sessionId: reportSessionId,
+    studentId: student1.uid,
+    status: 'tardanza',
+    reason: 'Se validó la hora del registro',
+    requestId,
+  })
+  assert.equal(corrected.status, 200)
+
+  const updated = await reportCall(teacher, '/api/academic/reports', filters)
+  const updatedBody = await updated.response.json()
+  const correctedRow = updatedBody.sessions[0].roster.find((row) => row.studentId === student1.uid)
+  assert.equal(correctedRow.status, 'tardanza')
+  assert.equal(correctedRow.origin, 'automatico')
+  assert.equal(updatedBody.sessions[0].counts.ausente, 1)
+
+  const deniedCorrection = await reportCall(otherTeacher, '/api/academic/reports', '', {
+    action: 'correct-attendance',
+    sessionId: reportSessionId,
+    studentId: student1.uid,
+    status: 'presente',
+    reason: 'Corrección de otro docente',
+    requestId: 'foreign-' + suffix,
+  })
+  assert.equal(deniedCorrection.status, 403)
+
+  for (const [format, contentType, signature] of [
+    ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'PK'],
+    ['pdf', 'application/pdf', '%PDF'],
+  ]) {
+    const exported = await reportCall(
+      teacher,
+      '/api/academic/reports/export',
+      `format=${format}&${filters}`,
+    )
+    assert.equal(exported.status, 200)
+    assert.ok(exported.response.headers.get('content-type')?.includes(contentType))
+    assert.match(exported.response.headers.get('cache-control'), /no-store/)
+    const bytes = Buffer.from(await exported.response.arrayBuffer())
+    assert.equal(bytes.subarray(0, signature.length).toString(), signature)
+  }
+
+  const adminReport = await reportCall(admin, '/api/academic/reports', filters)
+  assert.equal(adminReport.status, 200)
 })

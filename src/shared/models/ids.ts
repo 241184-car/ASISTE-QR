@@ -41,3 +41,7 @@ export function scheduleExceptionDocId(scheduleId: string, dateKey: string): str
 export function attendanceDocId(sessionId: string, studentId: string): string {
   return `${assertIdPart(sessionId, 'sessionId')}_${assertIdPart(studentId, 'studentId')}`
 }
+
+export function attendanceAuditDocId(attendanceId: string, requestId: string): string {
+  return `${attendanceId}_${assertIdPart(requestId, 'requestId')}`
+}

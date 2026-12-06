@@ -1,4 +1,11 @@
-export type TeacherSection = 'resumen' | 'cursos' | 'estudiantes' | 'horarios' | 'asistencia' | 'qr'
+export type TeacherSection =
+  | 'resumen'
+  | 'cursos'
+  | 'estudiantes'
+  | 'horarios'
+  | 'asistencia'
+  | 'reportes'
+  | 'qr'
 
 export type TeacherStats = {
   courses: number

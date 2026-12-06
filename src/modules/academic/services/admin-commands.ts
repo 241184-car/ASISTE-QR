@@ -1,7 +1,8 @@
 import 'server-only'
-import { FieldValue } from 'firebase-admin/firestore'
+import { FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { getAdminAuth, getAdminFirestore } from '@/lib/firebase/admin'
 import { HttpError, requireRoles, type ServerActor } from '@/lib/firebase/server-auth'
+import { mapEnrollment } from '@/modules/academic/services/mappers'
 import { isAppRole, type AppRole } from '@/shared/types/roles'
 import {
   ACCOUNT_STATUSES,
@@ -191,22 +192,31 @@ export async function enrollStudent(
     const enrollmentSnapshot = await transaction.get(enrollmentRef)
 
     if (enrollmentSnapshot.exists) {
-      const status = enrollmentSnapshot.data()?.status
-      if (status === 'activo') return { id, created: false, reactivated: false }
+      const enrollment = mapEnrollment(enrollmentSnapshot.id, enrollmentSnapshot.data())
+      if (!enrollment) conflict('La matrícula existente tiene datos inválidos.')
+      if (enrollment.status === 'activo') return { id, created: false, reactivated: false }
+      if (enrollment.activePeriods.length >= 100) {
+        conflict('El historial de matrícula alcanzó su límite de periodos.')
+      }
+      const reactivatedAt = Timestamp.now()
       transaction.update(enrollmentRef, {
         status: 'activo',
         teacherUid,
+        enrolledAt: reactivatedAt,
+        activePeriods: [...enrollment.activePeriods, { startedAt: reactivatedAt, endedAt: null }],
         updatedAt: FieldValue.serverTimestamp(),
       })
       return { id, created: false, reactivated: true }
     }
 
+    const enrolledAt = Timestamp.now()
     transaction.set(enrollmentRef, {
       courseId,
       studentId,
       teacherUid,
       status: 'activo',
-      enrolledAt: FieldValue.serverTimestamp(),
+      enrolledAt,
+      activePeriods: [{ startedAt: enrolledAt, endedAt: null }],
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     })

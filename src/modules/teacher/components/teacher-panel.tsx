@@ -24,6 +24,7 @@ import { CoursesSection, SchedulesSection, StudentsSection } from './teacher-aca
 import { SessionsSection } from './teacher-attendance'
 import { QrSection } from './teacher-qr'
 import { ErrorBanner, LoadingBlock } from './ui'
+import AttendanceReportsPanel from '@/modules/reports/components/attendance-reports-panel'
 
 const sections: {
   id: TeacherSection
@@ -59,6 +60,12 @@ const sections: {
     id: 'asistencia',
     title: 'Asistencia',
     subtitle: 'Abre, cierra y consulta las sesiones de clase.',
+    icon: ClipboardList,
+  },
+  {
+    id: 'reportes',
+    title: 'Reportes',
+    subtitle: 'Consulta asistencia por curso, periodo y sesión.',
     icon: ClipboardList,
   },
   {
@@ -279,6 +286,16 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
                   token={token}
                   onRefresh={() => load('refresh')}
                   onShowQr={showQr}
+                />
+              )}
+              {section === 'reportes' && (
+                <AttendanceReportsPanel
+                  token={token}
+                  courses={snapshot.courses.map((course) => ({
+                    id: course.id,
+                    label: `${course.code} · ${course.name}`,
+                    period: course.period,
+                  }))}
                 />
               )}
               {section === 'qr' && (

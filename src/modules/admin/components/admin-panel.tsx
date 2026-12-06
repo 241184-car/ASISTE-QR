@@ -6,6 +6,7 @@ import { useAuth } from '@/modules/authentication/components/auth-provider'
 import { signOutApp } from '@/modules/authentication/services/auth-client'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
 import type { AdminPageData, AdminResource, AdminRow } from '../admin-data'
+import AttendanceReportsPanel from '@/modules/reports/components/attendance-reports-panel'
 
 const sections = {
   users: { title: 'Cuentas', icon: Users },
@@ -16,6 +17,11 @@ const sections = {
   notifications: { title: 'Avisos', icon: Bell },
   settings: { title: 'Ajustes', icon: Settings },
 } satisfies Record<AdminResource, { title: string; icon: typeof Users }>
+const adminSections = {
+  ...sections,
+  reports: { title: 'Reportes de asistencia', icon: ClipboardList },
+}
+type AdminSectionKey = AdminResource | 'reports'
 
 const field = 'mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-900'
 const button =
@@ -425,7 +431,7 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
 
 export default function AdminPanel({ token }: { token: TokenProvider }) {
   const { profile } = useAuth()
-  const [section, setSection] = useState<AdminResource>('users')
+  const [section, setSection] = useState<AdminSectionKey>('users')
   return (
     <main className="min-h-screen bg-[#F3F6F9] lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
       <aside className="flex flex-col gap-5 bg-[#102A43] p-5 text-white">
@@ -436,8 +442,8 @@ export default function AdminPanel({ token }: { token: TokenProvider }) {
           <span className="text-lg font-extrabold">ASISTE QR</span>
         </div>
         <nav aria-label="Administración" className="flex flex-wrap gap-1 lg:flex-col">
-          {(Object.keys(sections) as AdminResource[]).map((key) => {
-            const Icon = sections[key].icon
+          {(Object.keys(adminSections) as AdminSectionKey[]).map((key) => {
+            const Icon = adminSections[key].icon
             return (
               <button
                 key={key}
@@ -450,7 +456,7 @@ export default function AdminPanel({ token }: { token: TokenProvider }) {
                 onClick={() => setSection(key)}
               >
                 <Icon className="size-4" aria-hidden="true" />
-                {sections[key].title}
+                {adminSections[key].title}
               </button>
             )
           })}
@@ -468,9 +474,15 @@ export default function AdminPanel({ token }: { token: TokenProvider }) {
           <p className="text-sm font-semibold text-[#1769AA]">
             Administración · {profile?.fullName}
           </p>
-          <h1 className="mt-1 text-3xl font-extrabold text-[#102A43]">{sections[section].title}</h1>
+          <h1 className="mt-1 text-3xl font-extrabold text-[#102A43]">
+            {adminSections[section].title}
+          </h1>
         </header>
-        <AdminSection key={section} resource={section} token={token} />
+        {section === 'reports' ? (
+          <AttendanceReportsPanel token={token} administrative />
+        ) : (
+          <AdminSection key={section} resource={section} token={token} />
+        )}
       </div>
     </main>
   )

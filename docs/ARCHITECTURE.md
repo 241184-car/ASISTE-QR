@@ -47,6 +47,17 @@ asistencias. Las sesiones automáticas avanzan según la hora del servidor en
 `America/Lima`, y el endpoint de QR solo emite tokens dentro de la ventana
 vigente.
 
+En la etapa 5E, `GET /api/academic/reports` aplica filtros de fechas,
+curso y periodo en servidor. Docentes solo consultan cursos de su titularidad;
+administración puede obtener estadísticas agregadas por docente, curso,
+estudiante y periodo. Los reportes muestran la lista completa de matrículas
+vigentes en la fecha de cada sesión, estado, hora de registro y origen.
+`POST /api/academic/reports` procesa ausencias bajo demanda después del cierre
+de la ventana, sin reemplazar asistencias existentes. Las correcciones requieren
+personal autorizado, motivo y una auditoría inmutable. La exportación XLSX/PDF
+usa los mismos filtros y permisos. No hay un invocador programado: no se afirma
+que las ausencias se generen desatendidamente.
+
 ## Reglas académicas
 
 - La ventana se calcula desde el inicio de la sesión en `America/Lima`. Con los valores predeterminados, los primeros 10 minutos son presente, los 10 siguientes tardanza y el registro cierra al minuto 20. El token QR tiene una vigencia fija de 30 segundos y solo se acepta la franja actual.

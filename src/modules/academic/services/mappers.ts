@@ -10,11 +10,13 @@ import {
   isSessionStatus,
   type AppNotification,
   type AppUser,
+  type AttendanceCorrectionAudit,
   type AttendanceRecord,
   type AttendanceSettings,
   type ClassSession,
   type Course,
   type Enrollment,
+  type EnrollmentPeriod,
   type Schedule,
   type StudentProfile,
   type TeacherProfile,
@@ -31,7 +33,13 @@ import {
   type ScheduleVersionRecord,
 } from '@/shared/models/scheduling'
 import { isDateKey, isTime } from '@/shared/attendance/occurrences'
-import { assertIdPart, scheduleExceptionDocId, scheduleVersionDocId } from '@/shared/models/ids'
+import {
+  assertIdPart,
+  attendanceAuditDocId,
+  attendanceDocId,
+  scheduleExceptionDocId,
+  scheduleVersionDocId,
+} from '@/shared/models/ids'
 
 type Raw = Record<string, unknown>
 type Guard<T> = (value: unknown) => value is T
@@ -179,16 +187,59 @@ export function mapCourse(id: string, data: unknown): Course | null {
 
 export function mapEnrollment(id: string, data: unknown): Enrollment | null {
   if (!isRaw(data)) return null
-  return attempt(() => ({
-    id,
-    courseId: requiredText(data, 'courseId'),
-    studentId: requiredText(data, 'studentId'),
-    teacherUid: requiredText(data, 'teacherUid'),
-    status: requiredEnum(data, 'status', isEnrollmentStatus, 'estado'),
-    enrolledAt: date(data, 'enrolledAt'),
-    createdAt: date(data, 'createdAt'),
-    updatedAt: date(data, 'updatedAt'),
-  }))
+  return attempt(() => {
+    const status = requiredEnum(data, 'status', isEnrollmentStatus, 'estado')
+    const enrolledAt = validDate(data, 'enrolledAt')
+    const createdAt = validDate(data, 'createdAt')
+    const updatedAt = validDate(data, 'updatedAt')
+    const rawPeriods = data.activePeriods
+    let activePeriods: EnrollmentPeriod[]
+
+    if (rawPeriods === undefined) {
+      const endedAt =
+        status === 'retirado' && updatedAt.getTime() > enrolledAt.getTime() ? updatedAt : null
+      activePeriods = status === 'activo' || endedAt ? [{ startedAt: enrolledAt, endedAt }] : []
+    } else {
+      if (!Array.isArray(rawPeriods) || rawPeriods.length > 100) {
+        throw new Error('Historial de matrícula inválido')
+      }
+      activePeriods = rawPeriods.map((value) => {
+        if (!isRaw(value)) throw new Error('Intervalo de matrícula inválido')
+        const startedAt = validDate(value, 'startedAt')
+        const endedAt = value.endedAt === null ? null : validDate(value, 'endedAt')
+        if (endedAt && endedAt.getTime() <= startedAt.getTime()) {
+          throw new Error('Intervalo de matrícula inválido')
+        }
+        return { startedAt, endedAt }
+      })
+      for (let index = 1; index < activePeriods.length; index += 1) {
+        const previous = activePeriods[index - 1]
+        if (!previous.endedAt || previous.endedAt > activePeriods[index].startedAt) {
+          throw new Error('Intervalos de matrícula solapados')
+        }
+      }
+      const openPeriods = activePeriods.filter((period) => period.endedAt === null)
+      if (
+        (status === 'activo' &&
+          (openPeriods.length !== 1 || activePeriods.at(-1)?.endedAt !== null)) ||
+        (status === 'retirado' && openPeriods.length !== 0)
+      ) {
+        throw new Error('Estado e historial de matrícula incompatibles')
+      }
+    }
+
+    return {
+      id,
+      courseId: requiredText(data, 'courseId'),
+      studentId: requiredText(data, 'studentId'),
+      teacherUid: requiredText(data, 'teacherUid'),
+      status,
+      enrolledAt,
+      activePeriods,
+      createdAt,
+      updatedAt,
+    }
+  })
 }
 
 export function mapSchedule(id: string, data: unknown): Schedule | null {
@@ -545,6 +596,57 @@ export function mapAttendance(id: string, data: unknown): AttendanceRecord | nul
     validatedBy: text(data, 'validatedBy'),
     createdAt: date(data, 'createdAt'),
   }))
+}
+
+export function mapAttendanceCorrectionAudit(
+  id: string,
+  data: unknown,
+): AttendanceCorrectionAudit | null {
+  if (!isRaw(data)) return null
+  return attempt(() => {
+    const attendanceId = requiredText(data, 'attendanceId')
+    const sessionId = requiredText(data, 'sessionId')
+    const courseId = requiredText(data, 'courseId')
+    const studentId = requiredText(data, 'studentId')
+    const requestId = requiredText(data, 'requestId')
+    const actorUid = requiredText(data, 'actorUid')
+    assertIdPart(sessionId, 'sessionId')
+    assertIdPart(courseId, 'courseId')
+    assertIdPart(studentId, 'studentId')
+    assertIdPart(actorUid, 'actorUid')
+    if (
+      attendanceId !== attendanceDocId(sessionId, studentId) ||
+      id !== attendanceAuditDocId(attendanceId, requestId)
+    ) {
+      throw new Error('El ID de auditoría no coincide con la corrección')
+    }
+
+    const previousStatus = data.previousStatus
+    if (previousStatus !== 'pendiente' && !isAttendanceStatus(previousStatus)) {
+      throw new Error('Estado anterior de asistencia inválido')
+    }
+
+    return {
+      id,
+      attendanceId,
+      sessionId,
+      courseId,
+      studentId,
+      requestId,
+      previousStatus,
+      newStatus: requiredEnum(data, 'newStatus', isAttendanceStatus, 'nuevo estado'),
+      reason: requiredReason(data, 'reason'),
+      actorUid,
+      actorRole: requiredEnum(
+        data,
+        'actorRole',
+        (value): value is 'administrador' | 'docente' =>
+          value === 'administrador' || value === 'docente',
+        'rol de auditoría',
+      ),
+      createdAt: validDate(data, 'createdAt'),
+    }
+  })
 }
 
 export function mapNotification(id: string, data: unknown): AppNotification | null {

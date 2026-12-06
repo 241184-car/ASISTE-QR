@@ -148,11 +148,34 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
   el QR en un kiosco ni lo renueva si nadie solicita el endpoint.
 - La generación automática de ausencias no forma parte de 5D.
 
+## Etapa 5E: ausencias y reportes
+
+- `GET /api/academic/reports` y `GET /api/academic/reports/export` verifican
+  token revocado, correo, rol y estado activo de la cuenta. El servicio deriva
+  la titularidad desde Firestore, acota las lecturas y entrega la misma
+  autorización para datos y exportaciones XLSX/PDF.
+- `POST /api/academic/reports` admite generación de ausencias y correcciones.
+  La generación usa transacciones y IDs históricos deterministas; solo considera
+  matrículas activas en la fecha de clase y nunca sobrescribe una asistencia
+  existente. Las correcciones verifican titularidad, motivo e idempotencia, y
+  crean registros de auditoría no accesibles al cliente.
+- Las lecturas sensibles y las escrituras se ejecutan con Admin SDK en Next.js.
+  No se modificaron Security Rules ni índices. Ningún acceso de cliente escribe
+  en sesiones, asistencias, matrículas o auditorías.
+- El procesamiento es **bajo demanda**: un usuario autorizado debe consultar o
+  solicitar la generación después del cierre. Firebase Spark no aporta aquí un
+  invocador desatendido; no se configuró cron, Scheduler ni Functions y no se
+  garantiza ejecución puntual si nadie hace la solicitud.
+- Las consultas se limitan a 500 sesiones, 10 000 matrículas/asistencias y un
+  rango máximo de 366 días. El denominador de asistencia excluye justificados y
+  pendientes. Los archivos exportados se generan por solicitud y no se guardan
+  en un bucket público.
+
 ### Verificación local (sin costo)
 
 ```bash
 pnpm test:rules    # 33 pruebas de Security Rules en el emulador
-pnpm test:server   # comandos, resolvedor y sesiones con Firestore Emulator
+pnpm test:server   # servicios académicos y etapa 5E con Firestore Emulator
 pnpm test:qr       # 12 pruebas del token y escaneo con emuladores
 pnpm emulators:demo # siembra datos DEMO y custom claims (solo demo-*)
 ```
