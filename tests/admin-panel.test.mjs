@@ -227,3 +227,66 @@ test('reconcilia el rol cuando el perfil administrativo cambia en Firestore', as
   assert.ok(panel.body.rows.some((row) => row.id === promoted.uid))
   assert.equal((await auth.getUser(promoted.uid)).customClaims?.role, 'administrador')
 })
+
+test('muestra, valida y regenera el código de matrícula del curso', async () => {
+  const courseId = 'curso-codigo-' + suffix
+  const created = await call(admin, '', {
+    operation: 'course',
+    requestId: courseId,
+    code: 'INF-02',
+    name: 'Curso con código',
+    period: '2026-2',
+    teacherUid: teacher.uid,
+    enrollmentCode: 'ab-1234',
+  })
+  assert.equal(created.status, 200)
+  assert.match(created.body.message, /AB1234/)
+
+  let page = await call(admin, 'resource=courses')
+  let row = page.body.rows.find((item) => item.id === courseId)
+  assert.equal(row.code, 'AB1234')
+
+  const duplicate = await call(admin, '', {
+    operation: 'course',
+    requestId: 'curso-duplicado-' + suffix,
+    code: 'INF-03',
+    name: 'Curso duplicado',
+    period: '2026-2',
+    teacherUid: teacher.uid,
+    enrollmentCode: 'AB1234',
+  })
+  assert.equal(duplicate.status, 409)
+
+  const invalid = await call(admin, '', {
+    operation: 'course',
+    requestId: 'curso-invalido-' + suffix,
+    code: 'INF-04',
+    name: 'Curso con código inválido',
+    period: '2026-2',
+    teacherUid: teacher.uid,
+    enrollmentCode: 'x',
+  })
+  assert.equal(invalid.status, 400)
+
+  const regenerated = await call(admin, '', { operation: 'regenerate-code', courseId })
+  assert.equal(regenerated.status, 200)
+  const newCode = /([A-Z0-9]{8})$/.exec(regenerated.body.message)?.[1]
+  assert.ok(newCode)
+  assert.notEqual(newCode, 'AB1234')
+
+  page = await call(admin, 'resource=courses')
+  row = page.body.rows.find((item) => item.id === courseId)
+  assert.equal(row.code, newCode)
+  assert.equal((await db.collection('enrollmentCodes').doc('AB1234').get()).exists, false)
+  assert.equal(
+    (await db.collection('enrollmentCodes').doc(newCode).get()).get('courseId'),
+    courseId,
+  )
+
+  assert.equal((await call(student, '', { operation: 'regenerate-code', courseId })).status, 403)
+  assert.equal(
+    (await call(admin, '', { operation: 'regenerate-code', courseId: 'no-existe-' + suffix }))
+      .status,
+    404,
+  )
+})

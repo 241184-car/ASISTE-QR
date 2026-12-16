@@ -183,6 +183,18 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------------
+    // Códigos de matrícula y límites de intentos de auto-matrícula. Solo los
+    // usa el Admin SDK; el cliente nunca los lee ni los escribe directamente.
+    // ---------------------------------------------------------------------
+    match /enrollmentCodes/{code} {
+      allow read, write: if false;
+    }
+
+    match /enrollmentRateLimits/{limitId} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------------------
     // Configuración académica (solo lectura desde el cliente)
     // ---------------------------------------------------------------------
     match /settings/{settingId} {

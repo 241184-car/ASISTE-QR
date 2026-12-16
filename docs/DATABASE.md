@@ -9,7 +9,9 @@ Implementado en la Fase 2. Los tipos viven en `src/shared/models/` y la capa de 
 | `users/{uid}`                                | `uid`, `fullName`, `email`, `role`, `status`, `emailVerified`, `legacyId`, `createdAt`, `updatedAt`                                                                         | Perfil de aplicación. **Nunca guarda contraseñas.**                                          |
 | `students/{uid}`                             | `uid`, `code`, `fullName`, `email`, `program`, `status`, `legacyId`                                                                                                         | Perfil académico. El ID es el UID de Auth.                                                   |
 | `teachers/{uid}`                             | `uid`, `code`, `fullName`, `email`, `department`, `status`, `legacyId`                                                                                                      | Igual que `students`.                                                                        |
-| `courses/{courseId}`                         | `code`, `name`, `period`, `cycle`, `section`, `teacherUid`, `status`                                                                                                        | Catálogo legible por usuarios autenticados.                                                  |
+| `courses/{courseId}`                         | `code`, `name`, `period`, `cycle`, `section`, `teacherUid`, `enrollmentCode`, `status`                                                                                       | Catálogo legible por usuarios autenticados.                                                  |
+| `enrollmentCodes/{code}`                     | `courseId`, `createdAt`                                                                                                                                                      | Reserva de unicidad del código de matrícula; solo Admin SDK.                                 |
+| `enrollmentRateLimits/{limitId}`             | `windowStartedAt`, `count`, `updatedAt`                                                                                                                                      | Solo Admin SDK; limita intentos de auto-matrícula por estudiante e IP.                       |
 | `enrollments/{courseId}_{studentId}`         | `courseId`, `studentId`, `teacherUid`, `status`, `enrolledAt`, `activePeriods`                                                                                              | ID determinista; periodos semiabiertos `[startedAt, endedAt)` preservan vigencia histórica.  |
 | `schedules/{scheduleId}`                     | `courseId`, `dayOfWeek` (0=domingo), `startTime`, `endTime`, `classroom`, `validFrom`, `validTo`, `status`                                                                  | Documento legado y compatibilidad con los paneles actuales.                                  |
 | `scheduleVersions/{scheduleId}_v{version}`   | `scheduleId`, `version`, `courseId`, `teacherUid`, horas, vigencia y auditoría                                                                                              | Snapshots versionados; versión 1 se adapta de `schedules/{scheduleId}` sin migración masiva. |
@@ -45,6 +47,9 @@ reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 - Las versiones de horarios, calendario, excepciones y auditoría son inaccesibles
   al cliente. `POST /api/academic/scheduling` valida identidad, correo, rol y
   propiedad del curso antes de escribir.
+- Los códigos de matrícula (`enrollmentCodes`) y los contadores de intentos de
+  auto-matrícula (`enrollmentRateLimits`) los usa solo el Admin SDK; las
+  Security Rules deniegan su lectura y escritura desde el cliente.
 - Las asistencias y su auditoría siguen sin escrituras directas de cliente.
   `POST /api/academic/reports` valida identidad, rol, titularidad del curso y
   matrícula vigente antes de generar ausencias o corregir una asistencia.
@@ -58,8 +63,17 @@ reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 `src/modules/academic/services/admin-commands.ts` implementa, con transacciones:
 
 - `assignUserRole` — administrador; actualiza el documento y luego los claims.
-- `createCourse` — administrador.
+- `createCourse` — administrador; genera o normaliza un `enrollmentCode` único
+  (6–8 alfanuméricos) y lo reserva en `enrollmentCodes/{code}` en la misma
+  transacción que crea el curso. Reintentar con el mismo `requestId` devuelve el
+  curso y su código sin duplicar.
+- `regenerateEnrollmentCode` — administrador; reemplaza el código del curso,
+  reserva el nuevo y libera el anterior en una transacción.
 - `enrollStudent` — administrador; idempotente y con reactivación.
+- `enrollWithCode` — estudiante autenticado; busca el curso activo por su
+  `enrollmentCode` y reutiliza la transacción de matrícula con `studentId =
+  actor.uid`. Exige perfil académico activo, limita intentos por estudiante e IP
+  y responde de forma idempotente si ya estaba matriculado.
 - `openSession` / `closeSession` — administrador o docente titular.
 - `markAttendance` — administrador o docente titular; rechaza sesiones cerradas y
   estudiantes no matriculados; no sobrescribe registros existentes.

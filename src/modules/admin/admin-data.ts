@@ -19,6 +19,7 @@ export type AdminRow = {
   detail: string
   status?: string
   role?: string
+  code?: string
 }
 
 export type AdminSettings = {

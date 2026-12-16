@@ -4,9 +4,11 @@ import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import {
   closeSession,
+  createCourse,
   enrollStudent,
   markAttendance,
   openSession,
+  regenerateEnrollmentCode,
   assignUserRole,
 } from '../src/modules/academic/services/admin-commands.ts'
 import { HttpError } from '../src/lib/firebase/server-auth.ts'
@@ -277,6 +279,87 @@ test('cerrar la sesión es idempotente y bloquea la asistencia', async () => {
 test('un docente no puede asignar roles', async () => {
   await assert.rejects(
     () => assignUserRole(teacher, { uid: IDS.student, role: 'administrador', status: 'activo' }),
+    (error) => error instanceof HttpError && error.status === 403,
+  )
+})
+
+test('crea cursos con código de matrícula único y normalizado', async () => {
+  const auto = await createCourse(admin, {
+    courseId: 'curso-codigo-auto',
+    code: 'AIS70',
+    name: 'Curso con código automático',
+    period: '2026-2',
+    teacherUid: IDS.teacher,
+  })
+  assert.match(auto.enrollmentCode, /^[A-Z0-9]{8}$/)
+  const stored = await db.collection('courses').doc('curso-codigo-auto').get()
+  assert.equal(stored.get('enrollmentCode'), auto.enrollmentCode)
+  const reservation = await db.collection('enrollmentCodes').doc(auto.enrollmentCode).get()
+  assert.equal(reservation.get('courseId'), 'curso-codigo-auto')
+
+  const retry = await createCourse(admin, {
+    courseId: 'curso-codigo-auto',
+    code: 'AIS70',
+    name: 'Curso con código automático',
+    period: '2026-2',
+    teacherUid: IDS.teacher,
+  })
+  assert.equal(retry.enrollmentCode, auto.enrollmentCode)
+
+  const explicit = await createCourse(admin, {
+    courseId: 'curso-codigo-manual',
+    code: 'AIS71',
+    name: 'Curso con código manual',
+    period: '2026-2',
+    teacherUid: IDS.teacher,
+    enrollmentCode: ' abc-234 ',
+  })
+  assert.equal(explicit.enrollmentCode, 'ABC234')
+
+  await assert.rejects(
+    () =>
+      createCourse(admin, {
+        courseId: 'curso-codigo-duplicado',
+        code: 'AIS72',
+        name: 'Curso con código repetido',
+        period: '2026-2',
+        teacherUid: IDS.teacher,
+        enrollmentCode: 'ABC234',
+      }),
+    (error) => error instanceof HttpError && error.status === 409,
+  )
+
+  await assert.rejects(
+    () =>
+      createCourse(admin, {
+        courseId: 'curso-codigo-invalido',
+        code: 'AIS73',
+        name: 'Curso con código inválido',
+        period: '2026-2',
+        teacherUid: IDS.teacher,
+        enrollmentCode: 'abc',
+      }),
+    (error) => error instanceof HttpError && error.status === 400,
+  )
+})
+
+test('regenerar el código de matrícula reemplaza la reserva anterior', async () => {
+  const result = await regenerateEnrollmentCode(admin, { courseId: 'curso-codigo-manual' })
+  assert.match(result.enrollmentCode, /^[A-Z0-9]{8}$/)
+  assert.notEqual(result.enrollmentCode, 'ABC234')
+
+  const stored = await db.collection('courses').doc('curso-codigo-manual').get()
+  assert.equal(stored.get('enrollmentCode'), result.enrollmentCode)
+  assert.equal((await db.collection('enrollmentCodes').doc('ABC234').get()).exists, false)
+  const reservation = await db.collection('enrollmentCodes').doc(result.enrollmentCode).get()
+  assert.equal(reservation.get('courseId'), 'curso-codigo-manual')
+
+  await assert.rejects(
+    () => regenerateEnrollmentCode(admin, { courseId: 'curso-inexistente' }),
+    (error) => error instanceof HttpError && error.status === 404,
+  )
+  await assert.rejects(
+    () => regenerateEnrollmentCode(teacher, { courseId: 'curso-codigo-manual' }),
     (error) => error instanceof HttpError && error.status === 403,
   )
 })

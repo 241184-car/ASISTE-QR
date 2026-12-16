@@ -70,6 +70,7 @@ export type Course = AuditTimestamps & {
   cycle: string
   section: string
   teacherUid: string
+  enrollmentCode: string
   status: CourseStatus
 }
 

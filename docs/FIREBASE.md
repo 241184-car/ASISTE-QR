@@ -62,6 +62,10 @@ Mientras Authentication no se active en la consola, cualquier inicio de sesión 
   crea el perfil académico `students/{uid}` con Admin SDK. Así el estudiante aparece
   de inmediato en Administración → Estudiantes sin que el administrador lo cargue a
   mano; el alta es idempotente y solo puede crear el perfil propio.
+- La auto-matrícula de cursos usa `POST /api/student/enroll` con el código único
+  del curso (`enrollmentCode`, 6–8 alfanuméricos). El estudiante solo puede
+  matricularse a sí mismo; `enrollments`, `enrollmentCodes` y
+  `enrollmentRateLimits` siguen sin escritura directa desde el cliente.
 - El formulario no puede asignar privilegios: la regla de Firestore rechaza cualquier otro rol.
 - Inicio y cierre de sesión, recuperación de contraseña y verificación de correo usan el SDK web.
 - `RouteGuard` exige correo verificado, perfil válido y rol autorizado.

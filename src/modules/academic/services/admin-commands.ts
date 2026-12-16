@@ -1,8 +1,12 @@
 import 'server-only'
-import { FieldValue, Timestamp } from 'firebase-admin/firestore'
+import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore'
 import { getAdminAuth, getAdminFirestore } from '@/lib/firebase/admin'
 import { HttpError, requireRoles, type ServerActor } from '@/lib/firebase/server-auth'
 import { mapEnrollment } from '@/modules/academic/services/mappers'
+import {
+  generateEnrollmentCode,
+  normalizeEnrollmentCode,
+} from '@/modules/academic/services/enrollment-code'
 import { isAppRole, type AppRole } from '@/shared/types/roles'
 import {
   ACCOUNT_STATUSES,
@@ -113,8 +117,9 @@ export async function createCourse(
     cycle?: string
     section?: string
     teacherUid: string
+    enrollmentCode?: string
   },
-): Promise<{ id: string }> {
+): Promise<{ id: string; enrollmentCode: string }> {
   requireRoles(actor, ADMIN_ONLY)
 
   const db = getAdminFirestore()
@@ -122,6 +127,13 @@ export async function createCourse(
   const name = assertText(input.name, 'El nombre', 160)
   const period = assertText(input.period, 'El periodo', 20)
   const teacherUid = assertIdPart(input.teacherUid, 'teacherUid')
+  const rawEnrollmentCode = input.enrollmentCode?.trim() ?? ''
+  const requestedEnrollmentCode = rawEnrollmentCode
+    ? normalizeEnrollmentCode(rawEnrollmentCode)
+    : null
+  if (rawEnrollmentCode && !requestedEnrollmentCode) {
+    badRequest('El código de matrícula debe tener entre 6 y 8 caracteres alfanuméricos.')
+  }
 
   const teacher = await db.collection(COLLECTIONS.teachers).doc(teacherUid).get()
   if (!teacher.exists) notFound('El docente no existe.')
@@ -140,22 +152,205 @@ export async function createCourse(
     section: input.section?.trim() ?? '',
     teacherUid,
   }
-  try {
-    await ref.create({
-      ...fields,
-      status: 'activo',
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
+  async function createWithEnrollmentCode(enrollmentCode: string) {
+    return db.runTransaction(async (transaction) => {
+      const courseSnapshot = await transaction.get(ref)
+      if (courseSnapshot.exists) {
+        const existing = courseSnapshot.data() ?? {}
+        const sameFields = Object.entries(fields).every(([key, value]) => existing[key] === value)
+        if (!sameFields) conflict('Ya existe un curso distinto con ese identificador.')
+        const stored = typeof existing.enrollmentCode === 'string' ? existing.enrollmentCode : ''
+        if (stored) {
+          if (requestedEnrollmentCode && stored !== requestedEnrollmentCode) {
+            conflict('El curso existente tiene otro código de matrícula.')
+          }
+          return { id: ref.id, enrollmentCode: stored }
+        }
+        // Curso legado sin código: se asigna el mismo en la transacción.
+        const codeRef = db.collection(COLLECTIONS.enrollmentCodes).doc(enrollmentCode)
+        const codeSnapshot = await transaction.get(codeRef)
+        if (codeSnapshot.exists && codeSnapshot.get('courseId') !== ref.id) {
+          throw new HttpError(
+            409,
+            'enrollment-code-taken',
+            'El código de matrícula ya está en uso por otro curso.',
+          )
+        }
+        transaction.update(ref, {
+          enrollmentCode,
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+        transaction.set(codeRef, {
+          courseId: ref.id,
+          createdAt: FieldValue.serverTimestamp(),
+        })
+        return { id: ref.id, enrollmentCode }
+      }
+
+      const codeRef = db.collection(COLLECTIONS.enrollmentCodes).doc(enrollmentCode)
+      const codeSnapshot = await transaction.get(codeRef)
+      if (codeSnapshot.exists && codeSnapshot.get('courseId') !== ref.id) {
+        throw new HttpError(
+          409,
+          'enrollment-code-taken',
+          'El código de matrícula ya está en uso por otro curso.',
+        )
+      }
+
+      transaction.create(ref, {
+        ...fields,
+        enrollmentCode,
+        status: 'activo',
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+      transaction.set(codeRef, {
+        courseId: ref.id,
+        createdAt: FieldValue.serverTimestamp(),
+      })
+      return { id: ref.id, enrollmentCode }
     })
-  } catch (error) {
-    if (!input.courseId || (error as { code?: number }).code !== 6) throw error
-    const existing = (await ref.get()).data()
-    if (!existing || Object.entries(fields).some(([key, value]) => existing[key] !== value)) {
-      conflict('Ya existe un curso distinto con ese identificador.')
-    }
   }
 
-  return { id: ref.id }
+  const maxAttempts = requestedEnrollmentCode ? 1 : 5
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const enrollmentCode = requestedEnrollmentCode ?? generateEnrollmentCode()
+    try {
+      return await createWithEnrollmentCode(enrollmentCode)
+    } catch (error) {
+      const collision = error instanceof HttpError && error.code === 'enrollment-code-taken'
+      if (!collision || attempt + 1 >= maxAttempts) throw error
+    }
+  }
+  conflict('No se pudo generar un código de matrícula único; intenta de nuevo.')
+}
+
+/**
+ * Regenera el código de matrícula de un curso. El código anterior deja de ser
+ * válido y el nuevo se reserva en la misma transacción para evitar colisiones.
+ */
+export async function regenerateEnrollmentCode(
+  actor: ServerActor,
+  input: { courseId: string },
+): Promise<{ courseId: string; enrollmentCode: string }> {
+  requireRoles(actor, ADMIN_ONLY)
+
+  const db = getAdminFirestore()
+  const courseId = assertIdPart(input.courseId, 'courseId')
+  const courseRef = db.collection(COLLECTIONS.courses).doc(courseId)
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const enrollmentCode = generateEnrollmentCode()
+    try {
+      return await db.runTransaction(async (transaction) => {
+        const courseSnapshot = await transaction.get(courseRef)
+        if (!courseSnapshot.exists) notFound('El curso no existe.')
+        const previous = courseSnapshot.get('enrollmentCode')
+        if (previous === enrollmentCode) {
+          throw new HttpError(
+            409,
+            'enrollment-code-taken',
+            'No se pudo generar un código de matrícula distinto; intenta de nuevo.',
+          )
+        }
+
+        const codeRef = db.collection(COLLECTIONS.enrollmentCodes).doc(enrollmentCode)
+        const codeSnapshot = await transaction.get(codeRef)
+        if (codeSnapshot.exists && codeSnapshot.get('courseId') !== courseId) {
+          throw new HttpError(
+            409,
+            'enrollment-code-taken',
+            'El código de matrícula ya está en uso por otro curso.',
+          )
+        }
+
+        transaction.update(courseRef, {
+          enrollmentCode,
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+        transaction.set(codeRef, {
+          courseId,
+          createdAt: FieldValue.serverTimestamp(),
+        })
+        if (typeof previous === 'string' && previous && previous !== enrollmentCode) {
+          transaction.delete(db.collection(COLLECTIONS.enrollmentCodes).doc(previous))
+        }
+        return { courseId, enrollmentCode }
+      })
+    } catch (error) {
+      const collision = error instanceof HttpError && error.code === 'enrollment-code-taken'
+      if (!collision || attempt === 4) throw error
+    }
+  }
+  conflict('No se pudo regenerar el código de matrícula; intenta de nuevo.')
+}
+
+/**
+ * Matricula a un estudiante. El ID determinista hace que un reintento no
+ * duplique la matrícula y que una matrícula retirada pueda reactivarse.
+ */
+export type EnrollmentOutcome = { id: string; created: boolean; reactivated: boolean }
+
+/**
+ * Aplica la matrícula dentro de una transacción. Se comparte entre la
+ * matrícula administrativa y la auto-matrícula del estudiante para conservar
+ * las mismas validaciones, ID determinista e idempotencia.
+ */
+export async function applyEnrollment(
+  db: Firestore,
+  transaction: Transaction,
+  courseIdInput: string,
+  studentIdInput: string,
+): Promise<EnrollmentOutcome> {
+  const courseId = assertIdPart(courseIdInput, 'courseId')
+  const studentId = assertIdPart(studentIdInput, 'studentId')
+  const id = enrollmentDocId(courseId, studentId)
+
+  const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
+  if (!courseSnapshot.exists) notFound('El curso no existe.')
+  if (courseSnapshot.get('status') !== 'activo') conflict('El curso debe estar activo.')
+  const teacherUid = courseSnapshot.data()?.teacherUid
+  if (typeof teacherUid !== 'string' || !teacherUid) {
+    notFound('El curso no tiene docente asignado.')
+  }
+
+  const studentSnapshot = await transaction.get(db.collection(COLLECTIONS.students).doc(studentId))
+  if (!studentSnapshot.exists) notFound('El estudiante no existe.')
+  if (studentSnapshot.get('status') !== 'activo') conflict('El estudiante debe estar activo.')
+
+  const enrollmentRef = db.collection(COLLECTIONS.enrollments).doc(id)
+  const enrollmentSnapshot = await transaction.get(enrollmentRef)
+
+  if (enrollmentSnapshot.exists) {
+    const enrollment = mapEnrollment(enrollmentSnapshot.id, enrollmentSnapshot.data())
+    if (!enrollment) conflict('La matrícula existente tiene datos inválidos.')
+    if (enrollment.status === 'activo') return { id, created: false, reactivated: false }
+    if (enrollment.activePeriods.length >= 100) {
+      conflict('El historial de matrícula alcanzó su límite de periodos.')
+    }
+    const reactivatedAt = Timestamp.now()
+    transaction.update(enrollmentRef, {
+      status: 'activo',
+      teacherUid,
+      enrolledAt: reactivatedAt,
+      activePeriods: [...enrollment.activePeriods, { startedAt: reactivatedAt, endedAt: null }],
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    return { id, created: false, reactivated: true }
+  }
+
+  const enrolledAt = Timestamp.now()
+  transaction.set(enrollmentRef, {
+    courseId,
+    studentId,
+    teacherUid,
+    status: 'activo',
+    enrolledAt,
+    activePeriods: [{ startedAt: enrolledAt, endedAt: null }],
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  })
+  return { id, created: true, reactivated: false }
 }
 
 /**
@@ -165,63 +360,14 @@ export async function createCourse(
 export async function enrollStudent(
   actor: ServerActor,
   input: { courseId: string; studentId: string },
-): Promise<{ id: string; created: boolean; reactivated: boolean }> {
+): Promise<EnrollmentOutcome> {
   requireRoles(actor, ADMIN_ONLY)
 
   const courseId = assertIdPart(input.courseId, 'courseId')
   const studentId = assertIdPart(input.studentId, 'studentId')
-  const id = enrollmentDocId(courseId, studentId)
   const db = getAdminFirestore()
 
-  return db.runTransaction(async (transaction) => {
-    const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
-    if (!courseSnapshot.exists) notFound('El curso no existe.')
-    if (courseSnapshot.get('status') !== 'activo') conflict('El curso debe estar activo.')
-    const teacherUid = courseSnapshot.data()?.teacherUid
-    if (typeof teacherUid !== 'string' || !teacherUid) {
-      notFound('El curso no tiene docente asignado.')
-    }
-
-    const studentSnapshot = await transaction.get(
-      db.collection(COLLECTIONS.students).doc(studentId),
-    )
-    if (!studentSnapshot.exists) notFound('El estudiante no existe.')
-    if (studentSnapshot.get('status') !== 'activo') conflict('El estudiante debe estar activo.')
-
-    const enrollmentRef = db.collection(COLLECTIONS.enrollments).doc(id)
-    const enrollmentSnapshot = await transaction.get(enrollmentRef)
-
-    if (enrollmentSnapshot.exists) {
-      const enrollment = mapEnrollment(enrollmentSnapshot.id, enrollmentSnapshot.data())
-      if (!enrollment) conflict('La matrícula existente tiene datos inválidos.')
-      if (enrollment.status === 'activo') return { id, created: false, reactivated: false }
-      if (enrollment.activePeriods.length >= 100) {
-        conflict('El historial de matrícula alcanzó su límite de periodos.')
-      }
-      const reactivatedAt = Timestamp.now()
-      transaction.update(enrollmentRef, {
-        status: 'activo',
-        teacherUid,
-        enrolledAt: reactivatedAt,
-        activePeriods: [...enrollment.activePeriods, { startedAt: reactivatedAt, endedAt: null }],
-        updatedAt: FieldValue.serverTimestamp(),
-      })
-      return { id, created: false, reactivated: true }
-    }
-
-    const enrolledAt = Timestamp.now()
-    transaction.set(enrollmentRef, {
-      courseId,
-      studentId,
-      teacherUid,
-      status: 'activo',
-      enrolledAt,
-      activePeriods: [{ startedAt: enrolledAt, endedAt: null }],
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    })
-    return { id, created: true, reactivated: false }
-  })
+  return db.runTransaction((transaction) => applyEnrollment(db, transaction, courseId, studentId))
 }
 
 /**

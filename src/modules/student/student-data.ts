@@ -127,3 +127,14 @@ export type StudentActionResponse = {
   message: string
   updated?: number
 }
+
+export type StudentEnrollResponse = {
+  ok: true
+  id: string
+  courseId: string
+  courseCode: string
+  courseName: string
+  created: boolean
+  reactivated: boolean
+  message: string
+}

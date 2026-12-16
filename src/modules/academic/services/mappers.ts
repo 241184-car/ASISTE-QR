@@ -179,6 +179,7 @@ export function mapCourse(id: string, data: unknown): Course | null {
     cycle: text(data, 'cycle') ?? '',
     section: text(data, 'section') ?? '',
     teacherUid: requiredText(data, 'teacherUid'),
+    enrollmentCode: text(data, 'enrollmentCode') ?? '',
     status: requiredEnum(data, 'status', isCourseStatus, 'estado'),
     createdAt: date(data, 'createdAt'),
     updatedAt: date(data, 'updatedAt'),

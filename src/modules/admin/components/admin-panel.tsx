@@ -60,6 +60,27 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+function CopyCodeButton({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      className="ml-2 rounded-lg border border-slate-200 px-2 py-0.5 text-xs font-semibold text-[#1769AA] hover:bg-slate-50"
+    >
+      {copied ? 'Copiado' : 'Copiar'}
+    </button>
+  )
+}
+
 function ReferenceField({
   token,
   resource,
@@ -237,6 +258,17 @@ function AdminForm({
             <Field label="Sección">
               <input className={field} name="section" maxLength={20} />
             </Field>
+            <Field label="Código de matrícula (opcional)">
+              <input
+                className={field}
+                name="enrollmentCode"
+                minLength={6}
+                maxLength={8}
+                placeholder="Se genera automáticamente"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </Field>
             <ReferenceField token={token} resource="teachers" label="Docente" name="teacherUid" />
           </>
         )}
@@ -297,6 +329,68 @@ function AdminForm({
         <div className="sm:col-span-2">
           <button className={button} type="submit">
             {pending ? 'Guardando…' : 'Guardar'}
+          </button>
+        </div>
+      </fieldset>
+      {feedback && (
+        <p
+          role={feedback.error ? 'alert' : 'status'}
+          className={
+            'mt-4 text-sm font-semibold ' + (feedback.error ? 'text-red-700' : 'text-emerald-700')
+          }
+        >
+          {feedback.message}
+        </p>
+      )}
+    </form>
+  )
+}
+
+function RegenerateEnrollmentCodeForm({
+  token,
+  onSaved,
+}: {
+  token: TokenProvider
+  onSaved: () => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const courseId = String(new FormData(form).get('courseId') ?? '').trim()
+    setPending(true)
+    setFeedback(null)
+    try {
+      const result = await request<{ message: string }>(token, '', {
+        operation: 'regenerate-code',
+        courseId,
+      })
+      form.reset()
+      onSaved()
+      setFeedback({ message: result.message, error: false })
+    } catch (error) {
+      setFeedback({
+        message: error instanceof Error ? error.message : 'No se pudo regenerar el código.',
+        error: true,
+      })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} method="post" className={card}>
+      <h2 className="mb-2 text-lg font-extrabold text-[#102A43]">Regenerar código de matrícula</h2>
+      <p className="mb-4 text-sm text-slate-500">
+        El código anterior dejará de servir para nuevas matrículas.
+      </p>
+      <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
+        <ReferenceField token={token} resource="courses" label="Curso" name="courseId" />
+        <div className="sm:col-span-2">
+          <button className={button} type="submit">
+            {pending ? 'Regenerando…' : 'Regenerar código'}
           </button>
         </div>
       </fieldset>
@@ -384,6 +478,12 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                         <span className="block break-all font-mono text-xs font-normal text-slate-500">
                           {row.id}
                         </span>
+                        {row.code && (
+                          <span className="mt-1 flex flex-wrap items-center font-mono text-xs text-slate-700">
+                            Código de matrícula: <strong className="ml-1">{row.code}</strong>
+                            <CopyCodeButton code={row.code} />
+                          </span>
+                        )}
                       </th>
                       <td className="p-2 text-slate-600">{row.detail}</td>
                       <td className="p-2 text-slate-600">
@@ -425,6 +525,7 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
       {resource !== 'users' && (
         <AdminForm resource={resource} data={data} token={token} onSaved={reset} />
       )}
+      {resource === 'courses' && <RegenerateEnrollmentCodeForm token={token} onSaved={reset} />}
     </div>
   )
 }

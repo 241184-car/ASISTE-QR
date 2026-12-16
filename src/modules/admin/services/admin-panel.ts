@@ -12,6 +12,7 @@ import {
   createCourse,
   createNotification,
   enrollStudent,
+  regenerateEnrollmentCode,
   updateAttendanceSettings,
 } from '@/modules/academic/services/admin-commands'
 import {
@@ -82,6 +83,7 @@ const rowMappers: Record<Exclude<AdminResource, 'settings'>, RowMapper> = {
         title: course.code + ' · ' + course.name,
         detail: course.period + ' · Docente: ' + course.teacherUid,
         status: course.status,
+        code: course.enrollmentCode || undefined,
       }
     )
   },
@@ -239,8 +241,8 @@ export async function runAdminPanelCommand(
     case 'profile':
       await saveAcademicProfile(actor, data)
       return 'Perfil académico guardado.'
-    case 'course':
-      await createCourse(actor, {
+    case 'course': {
+      const result = await createCourse(actor, {
         courseId: id(data, 'requestId'),
         code: text(data, 'code', 40),
         name: text(data, 'name', 160),
@@ -248,8 +250,16 @@ export async function runAdminPanelCommand(
         cycle: text(data, 'cycle', 20, true),
         section: text(data, 'section', 20, true),
         teacherUid: id(data, 'teacherUid'),
+        enrollmentCode: text(data, 'enrollmentCode', 16, true),
       })
-      return 'Curso creado.'
+      return 'Curso creado. Código de matrícula: ' + result.enrollmentCode
+    }
+    case 'regenerate-code': {
+      const result = await regenerateEnrollmentCode(actor, {
+        courseId: id(data, 'courseId'),
+      })
+      return 'Código de matrícula actualizado: ' + result.enrollmentCode
+    }
     case 'enrollment': {
       const result = await enrollStudent(actor, {
         courseId: id(data, 'courseId'),

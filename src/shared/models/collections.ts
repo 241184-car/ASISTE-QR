@@ -3,6 +3,8 @@ export const COLLECTIONS = {
   students: 'students',
   teachers: 'teachers',
   courses: 'courses',
+  enrollmentCodes: 'enrollmentCodes',
+  enrollmentRateLimits: 'enrollmentRateLimits',
   enrollments: 'enrollments',
   schedules: 'schedules',
   scheduleVersions: 'scheduleVersions',

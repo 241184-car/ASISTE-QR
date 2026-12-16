@@ -59,6 +59,10 @@ let base
 let output = ''
 let studentA
 let studentB
+let studentJoin
+let studentNoProfile
+let studentReactiv
+let studentRate
 let teacher
 let otherTeacher
 let suspendedStudent
@@ -120,6 +124,12 @@ const stamp = Timestamp.now()
 const courseA = 'curso-a-' + suffix
 const courseB = 'curso-b-' + suffix
 const courseC = 'curso-c-' + suffix
+const courseJoin = 'curso-join-' + suffix
+const courseInactive = 'curso-inactivo-' + suffix
+const courseRetired = 'curso-retirado-' + suffix
+const joinCode = 'JOIN26'
+const inactiveJoinCode = 'CLOSED'
+const retiredJoinCode = 'REACT6'
 const scheduleA = 'horario-a-' + suffix
 const scheduleB = 'horario-b-' + suffix
 const scheduleC = 'horario-c-' + suffix
@@ -129,18 +139,29 @@ const sessionTwoDays = 'sesion-dos-' + suffix
 const sessionThreeDays = 'sesion-tres-' + suffix
 const sessionFourDays = 'sesion-cuatro-' + suffix
 
-async function seedCourse(courseId, code, name, teacherUid, status = 'activo') {
-  await db.collection('courses').doc(courseId).set({
-    code,
-    name,
-    period: '2026-2',
-    cycle: 'IX',
-    section: 'A',
-    teacherUid,
-    status,
-    createdAt: stamp,
-    updatedAt: stamp,
-  })
+async function seedCourse(
+  courseId,
+  code,
+  name,
+  teacherUid,
+  status = 'activo',
+  enrollmentCode = '',
+) {
+  await db
+    .collection('courses')
+    .doc(courseId)
+    .set({
+      code,
+      name,
+      period: '2026-2',
+      cycle: 'IX',
+      section: 'A',
+      teacherUid,
+      ...(enrollmentCode ? { enrollmentCode } : {}),
+      status,
+      createdAt: stamp,
+      updatedAt: stamp,
+    })
 }
 
 async function seedSchedule(scheduleId, courseId, dayOfWeek, startTime, endTime, classroom) {
@@ -248,11 +269,26 @@ before(
       output += chunk
     })
 
-    ;[studentA, studentB, teacher, otherTeacher, suspendedStudent, admin] = await Promise.all([
+    ;[
+      studentA,
+      studentB,
+      studentJoin,
+      studentNoProfile,
+      studentReactiv,
+      studentRate,
+      teacher,
+      otherTeacher,
+      suspendedStudent,
+      admin,
+    ] = await Promise.all([
       seedAccount('estudiante', 'estudiante-a', {
         photoURL: 'https://example.com/estudiante-a.png',
       }),
       seedAccount('estudiante', 'estudiante-b'),
+      seedAccount('estudiante', 'estudiante-join'),
+      seedAccount('estudiante', 'estudiante-sin-perfil'),
+      seedAccount('estudiante', 'estudiante-reactivar'),
+      seedAccount('estudiante', 'estudiante-rate'),
       seedAccount('docente', 'docente-titular'),
       seedAccount('docente', 'docente-secundario'),
       seedAccount('estudiante', 'estudiante-suspendido', { status: 'suspendido' }),
@@ -262,6 +298,9 @@ before(
     for (const [account, code, program] of [
       [studentA, '2026-0001', 'Ingeniería de Sistemas'],
       [studentB, '2026-0002', 'Ingeniería de Sistemas'],
+      [studentJoin, '2026-0003', 'Ingeniería de Sistemas'],
+      [studentReactiv, '2026-0004', 'Ingeniería de Sistemas'],
+      [studentRate, '2026-0005', 'Ingeniería de Sistemas'],
     ]) {
       await db
         .collection('students')
@@ -311,6 +350,23 @@ before(
     await seedCourse(courseA, 'AIS63', 'Gerencia de Proyectos TI', teacher.uid)
     await seedCourse(courseB, 'AIS64', 'Arquitectura de Software', otherTeacher.uid)
     await seedCourse(courseC, 'AIS50', 'Curso retirado', teacher.uid, 'cerrado')
+    await seedCourse(courseJoin, 'AIS80', 'Curso para unirse', teacher.uid, 'activo', joinCode)
+    await seedCourse(
+      courseInactive,
+      'AIS81',
+      'Curso cerrado con código',
+      teacher.uid,
+      'cerrado',
+      inactiveJoinCode,
+    )
+    await seedCourse(
+      courseRetired,
+      'AIS82',
+      'Curso reactivable',
+      teacher.uid,
+      'activo',
+      retiredJoinCode,
+    )
     await seedSchedule(scheduleA, courseA, today.weekday, '08:00', '10:00', 'A-201')
     await seedSchedule(scheduleB, courseB, 3, '11:00', '13:00', 'B-101')
     await seedSchedule(scheduleC, courseC, 4, '15:00', '17:00', 'C-301')
@@ -345,6 +401,26 @@ before(
         enrolledAt: stamp,
         createdAt: stamp,
         updatedAt: stamp,
+      })
+    const retiredAt = stamp.toMillis() - 60_000
+    const retiredStart = stamp.toMillis() - 120_000
+    await db
+      .collection('enrollments')
+      .doc(courseRetired + '_' + studentReactiv.uid)
+      .set({
+        courseId: courseRetired,
+        studentId: studentReactiv.uid,
+        teacherUid: teacher.uid,
+        status: 'retirado',
+        enrolledAt: Timestamp.fromMillis(retiredStart),
+        activePeriods: [
+          {
+            startedAt: Timestamp.fromMillis(retiredStart),
+            endedAt: Timestamp.fromMillis(retiredAt),
+          },
+        ],
+        createdAt: Timestamp.fromMillis(retiredStart),
+        updatedAt: Timestamp.fromMillis(retiredAt),
       })
 
     activeSessionId = sessionToday
@@ -771,4 +847,110 @@ test('crea el perfil académico automáticamente al registrarse', async () => {
     body: JSON.stringify({ code: '1', program: 'Sistemas' }),
   })
   assert.equal(foreignRole.status, 403)
+})
+
+async function callEnroll(account, data) {
+  const response = await fetch(base + '/api/student/enroll', {
+    method: 'POST',
+    headers: {
+      ...(account && { Authorization: 'Bearer ' + account.token }),
+      ...(data !== undefined && { 'Content-Type': 'application/json' }),
+    },
+    body: data !== undefined ? JSON.stringify(data) : undefined,
+  })
+  assert.match(response.headers.get('cache-control'), /no-store/)
+  return { status: response.status, body: await response.json().catch(() => ({})) }
+}
+
+test('protege la auto-matrícula con token y rol estudiante', async () => {
+  assert.equal((await callEnroll(null, { code: joinCode })).status, 401)
+  assert.equal((await callEnroll({ token: 'invalid' }, { code: joinCode })).status, 401)
+  for (const account of [admin, teacher, suspendedStudent]) {
+    assert.equal((await callEnroll(account, { code: joinCode })).status, 403)
+  }
+})
+
+test('rechaza códigos con formato inválido o inexistentes', async () => {
+  assert.equal((await callEnroll(studentJoin, {})).status, 400)
+  assert.equal((await callEnroll(studentJoin, { code: 'abc' })).status, 400)
+  assert.equal((await callEnroll(studentJoin, { code: 'ABC_123' })).status, 400)
+  const unknown = await callEnroll(studentJoin, { code: 'NOPE99' })
+  assert.equal(unknown.status, 404)
+  assert.match(unknown.body.message, /no existe/i)
+})
+
+test('rechaza cursos inactivos y estudiantes sin perfil académico', async () => {
+  const inactive = await callEnroll(studentJoin, { code: inactiveJoinCode })
+  assert.equal(inactive.status, 409)
+  assert.match(inactive.body.message, /no está activo/i)
+
+  const noProfile = await callEnroll(studentNoProfile, { code: joinCode })
+  assert.equal(noProfile.status, 409)
+  assert.match(noProfile.body.message, /perfil académico/i)
+})
+
+test('matricula al estudiante autenticado con el código y es idempotente', async () => {
+  const first = await callEnroll(studentJoin, { code: ' join-26 ' })
+  assert.equal(first.status, 201)
+  assert.equal(first.body.ok, true)
+  assert.equal(first.body.created, true)
+  assert.equal(first.body.reactivated, false)
+  assert.equal(first.body.courseId, courseJoin)
+  assert.equal(first.body.courseCode, 'AIS80')
+  assert.equal(first.body.id, courseJoin + '_' + studentJoin.uid)
+  assert.match(first.body.message, /Te matriculaste en AIS80/)
+
+  const enrollment = await db
+    .collection('enrollments')
+    .doc(courseJoin + '_' + studentJoin.uid)
+    .get()
+  assert.equal(enrollment.exists, true)
+  assert.equal(enrollment.get('courseId'), courseJoin)
+  assert.equal(enrollment.get('studentId'), studentJoin.uid)
+  assert.equal(enrollment.get('teacherUid'), teacher.uid)
+  assert.equal(enrollment.get('status'), 'activo')
+  assert.equal(enrollment.get('activePeriods').length, 1)
+
+  const panel = await call(studentJoin)
+  assert.equal(panel.status, 200)
+  assert.equal(panel.body.stats.courses, 1)
+  const joined = panel.body.courses.find((course) => course.id === courseJoin)
+  assert.equal(joined.code, 'AIS80')
+  assert.equal(joined.enrollmentStatus, 'activo')
+
+  const repeated = await callEnroll(studentJoin, { code: joinCode })
+  assert.equal(repeated.status, 200)
+  assert.equal(repeated.body.created, false)
+  assert.equal(repeated.body.reactivated, false)
+  assert.match(repeated.body.message, /Ya estabas matriculado/)
+  const count = await db.collection('enrollments').where('courseId', '==', courseJoin).get()
+  assert.equal(count.size, 1)
+})
+
+test('reactiva una matrícula retirada al usar el código del curso', async () => {
+  const result = await callEnroll(studentReactiv, { code: ' react-6 ' })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.created, false)
+  assert.equal(result.body.reactivated, true)
+  assert.equal(result.body.courseId, courseRetired)
+  assert.match(result.body.message, /Reactivamos tu matrícula/)
+
+  const enrollment = await db
+    .collection('enrollments')
+    .doc(courseRetired + '_' + studentReactiv.uid)
+    .get()
+  assert.equal(enrollment.get('status'), 'activo')
+  assert.equal(enrollment.get('teacherUid'), teacher.uid)
+  assert.equal(enrollment.get('activePeriods').length, 2)
+  assert.equal(enrollment.get('activePeriods')[1].endedAt, null)
+})
+
+test('limita los intentos de matrícula por estudiante contra fuerza bruta', async () => {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const response = await callEnroll(studentRate, { code: 'BAD00' + attempt })
+    assert.equal(response.status, 404)
+  }
+  const limited = await callEnroll(studentRate, { code: 'BAD010' })
+  assert.equal(limited.status, 429)
+  assert.match(limited.body.message, /Demasiados intentos/)
 })

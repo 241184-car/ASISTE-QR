@@ -277,7 +277,13 @@ export default function StudentPanel({ token }: { token: TokenProvider }) {
               {section === 'resumen' && (
                 <StudentDashboard snapshot={snapshot} onNavigate={navigate} />
               )}
-              {section === 'cursos' && <CoursesSection snapshot={snapshot} />}
+              {section === 'cursos' && (
+                <CoursesSection
+                  snapshot={snapshot}
+                  token={token}
+                  onRefresh={() => load('refresh')}
+                />
+              )}
               {section === 'asistencia' && <AttendanceSection snapshot={snapshot} />}
               {section === 'perfil' && <ProfileSection snapshot={snapshot} />}
               {section === 'notificaciones' && (
