@@ -14,6 +14,13 @@ supportedArchitectures:
 # Keep the pin and disable pnpm 12's release-age gate for this workspace.
 minimumReleaseAge: 0
 
+# jwks-rsa 4.x es CommonJS y resuelve jose con require(). jose 6 es ESM puro y
+# en Vercel falla con ERR_REQUIRE_ESM antes de validar los tokens de Firebase.
+# Se fija jose 5.10.0 (dual CJS/ESM), compatible con la API importJWK/exportSPKI
+# que usa jwks-rsa, sin cambiar firebase-admin ni jwks-rsa.
+overrides:
+  'jwks-rsa>jose': 5.10.0
+
 # Skip the automatic install-before-run check; dependencies are installed once
 # with `pnpm install`.
 verifyDepsBeforeRun: false
