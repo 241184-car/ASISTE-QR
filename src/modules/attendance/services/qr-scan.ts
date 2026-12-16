@@ -16,7 +16,7 @@ import {
 import { prepareOccurrenceInputs } from '@/modules/academic/services/occurrence-input'
 import { isEnrollmentActiveAt } from '@/shared/attendance/enrollment'
 import { isDateKey, resolveOccurrencesForDate } from '@/shared/attendance/occurrences'
-import { classifyAttendance } from '@/shared/attendance/rules'
+import { evaluateQrScanTiming } from '@/shared/attendance/scan-window'
 import type { ClassSession, Course } from '@/shared/models/academic'
 import { COLLECTIONS } from '@/shared/models/collections'
 import { attendanceDocId, enrollmentDocId } from '@/shared/models/ids'
@@ -404,28 +404,26 @@ export async function scanQrAttendance(
       }
     }
 
-    if (
-      !Number.isFinite(session.closesAt.getTime()) ||
-      serverNow.getTime() < session.startsAt.getTime()
-    ) {
-      throw new HttpError(409, 'not-started', 'La clase aún no inicia.')
-    }
-    if (serverNow.getTime() >= session.closesAt.getTime()) {
-      throw new HttpError(409, 'window-closed', 'El bloque de clase ya cerró.')
-    }
-
-    const classification = classifyAttendance(
-      session.startsAt,
-      serverNow,
+    const timing = evaluateQrScanTiming({
+      startsAt: session.startsAt,
+      closesAt: session.closesAt,
+      now: serverNow,
       presentMinutes,
       lateMinutes,
-    )
-    if (classification === 'not_started') {
-      throw new HttpError(409, 'not-started', 'La clase aún no inicia.')
+    })
+    if (!timing.ok) {
+      if (timing.reason === 'not-started') {
+        throw new HttpError(409, 'not-started', 'La clase aún no inicia.')
+      }
+      throw new HttpError(
+        409,
+        'window-closed',
+        timing.reason === 'block-closed'
+          ? 'El bloque de clase ya cerró.'
+          : 'La ventana de registro ya cerró.',
+      )
     }
-    if (classification === 'cerrado') {
-      throw new HttpError(409, 'window-closed', 'La ventana de registro ya cerró.')
-    }
+    const classification = timing.classification
 
     assertQrLocationAllowed(locationConfig, location.status)
 

@@ -17,6 +17,7 @@ import { readOccurrencesForDate } from '@/modules/academic/services/occurrence-q
 import {
   deriveOccurrenceStatus,
   resolveOccurrencesForDate,
+  type DayOccurrences,
   type Occurrence,
 } from '@/shared/attendance/occurrences'
 import { attendanceWindow, limaDateParts } from '@/shared/attendance/rules'
@@ -39,6 +40,21 @@ const MAX_VERSIONS_PER_SCHEDULE = 200
 const MAX_EXCEPTIONS_PER_SCHEDULE = 500
 const MAX_CALENDAR_ENTRIES = 500
 const MAX_PREPARATIONS_PER_REQUEST = 100
+const MAX_PREPARATIONS_PER_TICK = 500
+const MAX_ADVANCE_SESSIONS = 300
+
+/**
+ * Identidad sintética del tick programado. Solo se usa en el servidor para
+ * resolver todas las ocurrencias del día sin depender de un docente concreto;
+ * el rol permite leer todos los cursos y esquivar el filtro por titular.
+ */
+const SYSTEM_TICK_ACTOR: ServerActor = {
+  uid: 'system-attendance-tick',
+  email: null,
+  emailVerified: true,
+  role: 'administrador',
+  token: {} as ServerActor['token'],
+}
 
 export type SessionPreparationSummary = {
   dateKey: string
@@ -98,7 +114,6 @@ function sameResolvedOccurrence(current: Occurrence, expected: Occurrence): bool
 }
 
 async function prepareOneOccurrence(
-  actor: ServerActor,
   expected: Occurrence,
   now: Date,
 ): Promise<PreparationOutcome> {
@@ -141,7 +156,7 @@ async function prepareOneOccurrence(
         existing.scheduleId !== expected.scheduleId ||
         existing.courseId !== expected.courseId ||
         existing.dateKey !== expected.dateKey ||
-        existing.teacherUid !== actor.uid
+        existing.teacherUid !== expected.teacherUid
       ) {
         conflict('La sesión existente no coincide con el curso asignado.')
       }
@@ -202,8 +217,8 @@ async function prepareOneOccurrence(
     ) {
       conflict('El horario ya no coincide con la ocurrencia resuelta.')
     }
-    if (course.teacherUid !== actor.uid || course.teacherUid !== expected.teacherUid) {
-      forbidden('El curso ya no está asignado a tu cuenta.')
+    if (course.teacherUid !== expected.teacherUid) {
+      forbidden('El curso ya no está asignado al docente de la ocurrencia.')
     }
     if (course.status !== 'activo' || schedule.status !== 'activo') {
       return 'skipped'
@@ -270,7 +285,7 @@ async function prepareOneOccurrence(
       },
       now,
       courseIds: [course.id],
-      teacherUid: actor.uid,
+      teacherUid: expected.teacherUid,
       scheduleIds: [schedule.id],
     })
     if (currentDay.conflicts.some((item) => item.sessionKey === expected.sessionKey)) {
@@ -301,18 +316,12 @@ async function prepareOneOccurrence(
   })
 }
 
-export async function prepareTeacherSessions(
-  actor: ServerActor,
-  now: Date = new Date(),
+async function prepareResolvedDay(
+  day: DayOccurrences,
+  now: Date,
+  maxOccurrences: number,
 ): Promise<SessionPreparationSummary> {
-  requireRoles(actor, TEACHER)
-  if (Number.isNaN(now.getTime())) {
-    throw new HttpError(400, 'invalid-argument', 'La hora de preparación no es válida.')
-  }
-
-  const dateKey = limaDateParts(now).dateKey
-  const day = await readOccurrencesForDate(actor, dateKey, undefined, now)
-  if (day.occurrences.length > MAX_PREPARATIONS_PER_REQUEST) {
+  if (day.occurrences.length > maxOccurrences) {
     conflict('Hay demasiadas ocurrencias para preparar en una sola solicitud.')
   }
 
@@ -332,13 +341,98 @@ export async function prepareTeacherSessions(
       continue
     }
 
-    const outcome = await prepareOneOccurrence(actor, occurrence, now)
+    const outcome = await prepareOneOccurrence(occurrence, now)
     if (outcome === 'created') created += 1
     else if (outcome === 'existing') existing += 1
     else skipped += 1
   }
 
-  return { dateKey, created, existing, skipped }
+  return { dateKey: day.dateKey, created, existing, skipped }
+}
+
+export async function prepareTeacherSessions(
+  actor: ServerActor,
+  now: Date = new Date(),
+): Promise<SessionPreparationSummary> {
+  requireRoles(actor, TEACHER)
+  if (Number.isNaN(now.getTime())) {
+    throw new HttpError(400, 'invalid-argument', 'La hora de preparación no es válida.')
+  }
+
+  const dateKey = limaDateParts(now).dateKey
+  const day = await readOccurrencesForDate(actor, dateKey, undefined, now)
+  return prepareResolvedDay(day, now, MAX_PREPARATIONS_PER_REQUEST)
+}
+
+/**
+ * Prepara las sesiones de hoy para todos los cursos activos, sin depender de
+ * que un docente abra su panel. Se usa únicamente desde el tick programado.
+ */
+export async function prepareAllSessions(
+  now: Date = new Date(),
+): Promise<SessionPreparationSummary> {
+  if (Number.isNaN(now.getTime())) {
+    throw new HttpError(400, 'invalid-argument', 'La hora de preparación no es válida.')
+  }
+
+  const dateKey = limaDateParts(now).dateKey
+  const day = await readOccurrencesForDate(SYSTEM_TICK_ACTOR, dateKey, undefined, now)
+  return prepareResolvedDay(day, now, MAX_PREPARATIONS_PER_TICK)
+}
+
+async function advancePreparedSessionById(
+  sessionId: string,
+  now: Date,
+  ownerUid: string | null,
+): Promise<boolean> {
+  const db = getAdminFirestore()
+  const sessionRef = db.collection(COLLECTIONS.sessions).doc(sessionId)
+  const courseRef = db.collection(COLLECTIONS.courses)
+  const settingsRef = db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC)
+
+  return db.runTransaction(async (transaction) => {
+    const sessionSnapshot = await transaction.get(sessionRef)
+    if (!sessionSnapshot.exists) return false
+    const session = mapClassSession(sessionSnapshot.id, sessionSnapshot.data())
+    if (!session || !sessionDateIsValid(session)) {
+      conflict('La sesión persistida tiene datos inválidos.')
+    }
+    if (ownerUid !== null && session.teacherUid !== ownerUid) return false
+    if (!session.automaticallyPrepared) return false
+    if (session.status === 'cerrada') return false
+
+    const [courseSnapshot, settingsSnapshot] = await Promise.all([
+      transaction.get(courseRef.doc(session.courseId)),
+      transaction.get(settingsRef),
+    ])
+    const course = courseSnapshot.exists
+      ? mapCourse(courseSnapshot.id, courseSnapshot.data())
+      : null
+    if (
+      !course ||
+      course.teacherUid !== session.teacherUid ||
+      (ownerUid !== null && course.teacherUid !== ownerUid) ||
+      course.status !== 'activo'
+    ) {
+      return false
+    }
+
+    const settings = getSettings(settingsSnapshot.data(), settingsSnapshot.exists)
+    const { registrationClosesAt } = attendanceWindow(
+      session.startsAt,
+      settings.presentMinutes,
+      settings.lateMinutes,
+    )
+    const nextStatus = deriveOccurrenceStatus(session.startsAt, registrationClosesAt, now)
+    if (statusRank(nextStatus) <= statusRank(session.status)) return false
+
+    transaction.update(sessionRef, {
+      status: nextStatus,
+      closedAt: nextStatus === 'cerrada' ? registrationClosesAt : null,
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    return true
+  })
 }
 
 export async function advanceAutomaticallyPreparedSession(
@@ -357,43 +451,47 @@ export async function advanceAutomaticallyPreparedSession(
     throw new HttpError(400, 'invalid-argument', 'La hora de preparación no es válida.')
   }
 
+  await advancePreparedSessionById(sessionId, now, actor.uid)
+}
+
+export type BatchAdvanceSummary = {
+  dateKey: string
+  checked: number
+  updated: number
+  truncated: boolean
+}
+
+/**
+ * Avanza el estado de todas las sesiones preparadas automáticamente para la
+ * fecha del servidor. Las sesiones manuales se conservan intactas.
+ */
+export async function advanceAllPreparedSessions(
+  now: Date = new Date(),
+): Promise<BatchAdvanceSummary> {
+  if (Number.isNaN(now.getTime())) {
+    throw new HttpError(400, 'invalid-argument', 'La hora de preparación no es válida.')
+  }
+  const dateKey = limaDateParts(now).dateKey
   const db = getAdminFirestore()
-  const sessionRef = db.collection(COLLECTIONS.sessions).doc(sessionId)
-  const courseRef = db.collection(COLLECTIONS.courses)
-  const settingsRef = db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC)
+  const snapshot = await db
+    .collection(COLLECTIONS.sessions)
+    .where('dateKey', '==', dateKey)
+    .where('automaticallyPrepared', '==', true)
+    .limit(MAX_ADVANCE_SESSIONS + 1)
+    .get()
 
-  await db.runTransaction(async (transaction) => {
-    const sessionSnapshot = await transaction.get(sessionRef)
-    if (!sessionSnapshot.exists) return
-    const session = mapClassSession(sessionSnapshot.id, sessionSnapshot.data())
-    if (!session || !sessionDateIsValid(session)) {
-      conflict('La sesión persistida tiene datos inválidos.')
+  const truncated = snapshot.size > MAX_ADVANCE_SESSIONS
+  const documents = snapshot.docs.slice(0, MAX_ADVANCE_SESSIONS)
+  let updated = 0
+  for (const document of documents) {
+    let sessionId: string
+    try {
+      sessionId = assertIdPart(document.id, 'sessionId')
+    } catch {
+      continue
     }
-    if (session.teacherUid !== actor.uid || !session.automaticallyPrepared) return
-    if (session.status === 'cerrada') return
+    if (await advancePreparedSessionById(sessionId, now, null)) updated += 1
+  }
 
-    const [courseSnapshot, settingsSnapshot] = await Promise.all([
-      transaction.get(courseRef.doc(session.courseId)),
-      transaction.get(settingsRef),
-    ])
-    const course = courseSnapshot.exists
-      ? mapCourse(courseSnapshot.id, courseSnapshot.data())
-      : null
-    if (!course || course.teacherUid !== actor.uid || course.status !== 'activo') return
-
-    const settings = getSettings(settingsSnapshot.data(), settingsSnapshot.exists)
-    const { registrationClosesAt } = attendanceWindow(
-      session.startsAt,
-      settings.presentMinutes,
-      settings.lateMinutes,
-    )
-    const nextStatus = deriveOccurrenceStatus(session.startsAt, registrationClosesAt, now)
-    if (statusRank(nextStatus) <= statusRank(session.status)) return
-
-    transaction.update(sessionRef, {
-      status: nextStatus,
-      closedAt: nextStatus === 'cerrada' ? registrationClosesAt : null,
-      updatedAt: FieldValue.serverTimestamp(),
-    })
-  })
+  return { dateKey, checked: documents.length, updated, truncated }
 }

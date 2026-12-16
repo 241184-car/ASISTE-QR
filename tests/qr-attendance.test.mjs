@@ -10,6 +10,7 @@ import { getAuth } from 'firebase-admin/auth'
 import { getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { EMULATOR_QR_SECRET } from '../src/shared/qr/emulator-secret.ts'
 import { createQrToken } from '../src/shared/qr/token.ts'
+import { scheduleExceptionDocId } from '../src/shared/models/ids.ts'
 
 const projectId = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST
@@ -56,20 +57,41 @@ let studentNoEnroll
 let studentRetired
 let studentRate
 let studentConcurrent
+let studentScheduled
+let studentCancelled
+let studentMoved
+let studentHoliday
+let studentNoLonger
+let studentBlockEnd
+let studentFuture
 
 const courseId = 'curso-qr-' + suffix
 const otherCourseId = 'curso-qr-ajeno-' + suffix
+const holidayCourseId = 'curso-qr-feriado-' + suffix
 const ids = {
   active: 'sesion-qr-activa-' + suffix,
   late: 'sesion-qr-tarde-' + suffix,
   closed: 'sesion-qr-cerrada-' + suffix,
   future: 'sesion-qr-futura-' + suffix,
   windowClosed: 'sesion-qr-ventana-' + suffix,
+  blockEnd: 'sesion-qr-bloque-' + suffix,
   other: 'sesion-qr-ajena-' + suffix,
   geo: 'sesion-qr-geo-' + suffix,
   enforce: 'sesion-qr-enforce-' + suffix,
   concurrent: 'sesion-qr-concurrente-' + suffix,
 }
+const scheduleIds = {
+  scheduled: 'horario-qr-vigente-' + suffix,
+  cancelled: 'horario-qr-cancelada-' + suffix,
+  moved: 'horario-qr-reprogramada-' + suffix,
+  holiday: 'horario-qr-feriado-' + suffix,
+  noLonger: 'horario-qr-vencida-' + suffix,
+}
+const scheduledSessionId = scheduleIds.scheduled + '_' + today.dateKey
+const cancelledSessionId = scheduleIds.cancelled + '_' + today.dateKey
+const movedSessionId = scheduleIds.moved + '_' + today.dateKey
+const holidaySessionId = scheduleIds.holiday + '_' + today.dateKey
+const noLongerSessionId = scheduleIds.noLonger + '_' + today.dateKey
 
 async function seedAccount(role, label, status = 'activo') {
   const uid = label + '-' + suffix
@@ -87,6 +109,18 @@ async function seedAccount(role, label, status = 'activo') {
     createdAt: stamp,
     updatedAt: stamp,
   })
+  if (role === 'estudiante') {
+    await db.collection('students').doc(uid).set({
+      uid,
+      code: uid,
+      fullName: label,
+      email,
+      status,
+      legacyId: null,
+      createdAt: stamp,
+      updatedAt: stamp,
+    })
+  }
   const response = await fetch(
     'http://' +
       authHost +
@@ -117,33 +151,74 @@ function seedCourse(id, owner) {
 
 function seedSession(id, options) {
   const startsAt = options.startsAt
-  return db.collection('sessions').doc(id).set({
-    courseId: options.courseId,
-    scheduleId: 'horario-' + id,
-    teacherUid: options.teacherUid,
-    dateKey: today.dateKey,
-    startsAt,
-    closesAt: new Date(startsAt.getTime() + 2 * 60 * 60_000),
-    status: options.status ?? 'activa',
-    openedBy: options.teacherUid,
-    closedAt: null,
-    ...(options.location ? { location: options.location } : {}),
-    createdAt: stamp,
-    updatedAt: stamp,
-  })
+  const closesAt = options.closesAt ?? new Date(startsAt.getTime() + 2 * 60 * 60_000)
+  return db
+    .collection('sessions')
+    .doc(id)
+    .set({
+      courseId: options.courseId,
+      scheduleId: options.scheduleId ?? 'horario-' + id,
+      teacherUid: options.teacherUid,
+      dateKey: today.dateKey,
+      startsAt,
+      closesAt,
+      status: options.status ?? 'activa',
+      openedBy: options.teacherUid,
+      closedAt: null,
+      ...(options.automaticallyPrepared !== undefined
+        ? { automaticallyPrepared: options.automaticallyPrepared }
+        : {}),
+      ...(options.location ? { location: options.location } : {}),
+      createdAt: stamp,
+      updatedAt: stamp,
+    })
 }
 
-function seedEnrollment(student, owner, status = 'activo') {
-  const id = courseId + '_' + student.uid
-  return db.collection('enrollments').doc(id).set({
-    courseId,
-    studentId: student.uid,
-    teacherUid: owner,
-    status,
-    enrolledAt: stamp,
-    createdAt: stamp,
-    updatedAt: stamp,
-  })
+function seedEnrollment(student, owner, status = 'activo', options = {}) {
+  const id = (options.courseId ?? courseId) + '_' + student.uid
+  return db
+    .collection('enrollments')
+    .doc(id)
+    .set({
+      courseId: options.courseId ?? courseId,
+      studentId: student.uid,
+      teacherUid: owner,
+      status,
+      enrolledAt: stamp,
+      ...(options.activePeriods ? { activePeriods: options.activePeriods } : {}),
+      createdAt: stamp,
+      updatedAt: stamp,
+    })
+}
+
+function seedValidatedSchedule(scheduleId, overrides = {}) {
+  return db
+    .collection('schedules')
+    .doc(scheduleId)
+    .set({
+      courseId: overrides.courseId ?? courseId,
+      dayOfWeek: overrides.dayOfWeek ?? today.weekday,
+      startTime: '09:00',
+      endTime: '11:00',
+      classroom: 'A-101',
+      validFrom: '2000-01-01',
+      validTo: null,
+      status: 'activo',
+      createdAt: stamp,
+      updatedAt: stamp,
+      ...overrides,
+    })
+}
+
+function limaClock(date) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'America/Lima',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date)
+  const value = (type) => parts.find((part) => part.type === type)?.value
+  return `${value('hour')}:${value('minute')}`
 }
 
 function makeToken(sessionId, now = new Date()) {
@@ -242,6 +317,13 @@ before(async () => {
     studentRetired,
     studentRate,
     studentConcurrent,
+    studentScheduled,
+    studentCancelled,
+    studentMoved,
+    studentHoliday,
+    studentNoLonger,
+    studentBlockEnd,
+    studentFuture,
   ] = await Promise.all([
     seedAccount('docente', 'docente-qr'),
     seedAccount('docente', 'docente-qr-ajeno'),
@@ -255,10 +337,18 @@ before(async () => {
     seedAccount('estudiante', 'estudiante-qr-retirado'),
     seedAccount('estudiante', 'estudiante-qr-limite'),
     seedAccount('estudiante', 'estudiante-qr-concurrente'),
+    seedAccount('estudiante', 'estudiante-qr-programada'),
+    seedAccount('estudiante', 'estudiante-qr-cancelada'),
+    seedAccount('estudiante', 'estudiante-qr-reprogramada'),
+    seedAccount('estudiante', 'estudiante-qr-feriado'),
+    seedAccount('estudiante', 'estudiante-qr-vencida'),
+    seedAccount('estudiante', 'estudiante-qr-bloque'),
+    seedAccount('estudiante', 'estudiante-qr-matricula-futura'),
   ])
 
   await seedCourse(courseId, teacher.uid)
   await seedCourse(otherCourseId, otherTeacher.uid)
+  await seedCourse(holidayCourseId, teacher.uid)
 
   for (const student of [
     studentMain,
@@ -268,10 +358,23 @@ before(async () => {
     studentEnforce,
     studentRate,
     studentConcurrent,
+    studentScheduled,
+    studentCancelled,
+    studentMoved,
+    studentNoLonger,
+    studentBlockEnd,
   ]) {
     await seedEnrollment(student, teacher.uid)
   }
   await seedEnrollment(studentRetired, teacher.uid, 'retirado')
+  await seedEnrollment(studentHoliday, teacher.uid, 'activo', {
+    courseId: holidayCourseId,
+  })
+  await seedEnrollment(studentFuture, teacher.uid, 'activo', {
+    activePeriods: [
+      { startedAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60_000), endedAt: null },
+    ],
+  })
 
   const now = Date.now()
   const at = (minutes) => new Date(now + minutes * 60_000)
@@ -329,6 +432,119 @@ before(async () => {
       courseId,
       teacherUid: teacher.uid,
       startsAt: at(-2),
+    }),
+    seedSession(ids.blockEnd, {
+      courseId,
+      teacherUid: teacher.uid,
+      startsAt: at(-15),
+      closesAt: at(-5),
+    }),
+  ])
+
+  const scheduledStart = new Date(Math.floor((now - 2 * 60_000) / 60_000) * 60_000)
+  const scheduledEnd = new Date(scheduledStart.getTime() + 60 * 60_000)
+  const tomorrowKey = new Date(
+    new Date(`${today.dateKey}T12:00:00Z`).getTime() + 24 * 60 * 60_000,
+  )
+    .toISOString()
+    .slice(0, 10)
+  const yesterdayKey = new Date(
+    new Date(`${today.dateKey}T12:00:00Z`).getTime() - 24 * 60 * 60_000,
+  )
+    .toISOString()
+    .slice(0, 10)
+
+  await seedValidatedSchedule(scheduleIds.scheduled, {
+    startTime: limaClock(scheduledStart),
+    endTime: limaClock(scheduledEnd),
+  })
+  await seedSession(scheduledSessionId, {
+    courseId,
+    teacherUid: teacher.uid,
+    startsAt: scheduledStart,
+    closesAt: scheduledEnd,
+    scheduleId: scheduleIds.scheduled,
+    automaticallyPrepared: true,
+  })
+
+  await Promise.all([
+    seedValidatedSchedule(scheduleIds.cancelled),
+    seedValidatedSchedule(scheduleIds.moved),
+    seedValidatedSchedule(scheduleIds.holiday, { courseId: holidayCourseId }),
+    seedValidatedSchedule(scheduleIds.noLonger, { validTo: yesterdayKey }),
+  ])
+
+  await Promise.all([
+    db
+      .collection('scheduleExceptions')
+      .doc(scheduleExceptionDocId(scheduleIds.cancelled, today.dateKey))
+      .set({
+        scheduleId: scheduleIds.cancelled,
+        dateKey: today.dateKey,
+        type: 'cancelada',
+        newDateKey: null,
+        newStartTime: null,
+        newEndTime: null,
+        classroom: null,
+        reason: 'Clase suspendida por lluvia',
+        createdAt: stamp,
+        createdBy: teacher.uid,
+      }),
+    db
+      .collection('scheduleExceptions')
+      .doc(scheduleExceptionDocId(scheduleIds.moved, today.dateKey))
+      .set({
+        scheduleId: scheduleIds.moved,
+        dateKey: today.dateKey,
+        type: 'reprogramada',
+        newDateKey: tomorrowKey,
+        newStartTime: null,
+        newEndTime: null,
+        classroom: null,
+        reason: 'Clase trasladada',
+        createdAt: stamp,
+        createdBy: teacher.uid,
+      }),
+    db
+      .collection('academicCalendar')
+      .doc(`feriado-qr-${suffix}`)
+      .set({
+        dateKey: today.dateKey,
+        kind: 'feriado',
+        courseIds: [holidayCourseId],
+        reason: 'Feriado local',
+        active: true,
+        createdAt: stamp,
+        createdBy: teacher.uid,
+        updatedAt: stamp,
+        updatedBy: teacher.uid,
+      }),
+  ])
+
+  await Promise.all([
+    seedSession(cancelledSessionId, {
+      courseId,
+      teacherUid: teacher.uid,
+      startsAt: at(-2),
+      scheduleId: scheduleIds.cancelled,
+    }),
+    seedSession(movedSessionId, {
+      courseId,
+      teacherUid: teacher.uid,
+      startsAt: at(-2),
+      scheduleId: scheduleIds.moved,
+    }),
+    seedSession(holidaySessionId, {
+      courseId: holidayCourseId,
+      teacherUid: teacher.uid,
+      startsAt: at(-2),
+      scheduleId: scheduleIds.holiday,
+    }),
+    seedSession(noLongerSessionId, {
+      courseId,
+      teacherUid: teacher.uid,
+      startsAt: at(-2),
+      scheduleId: scheduleIds.noLonger,
     }),
   ])
 
@@ -548,4 +764,75 @@ test('evita duplicados bajo concurrencia', async () => {
     .where('sessionId', '==', ids.concurrent)
     .get()
   assert.equal(snapshot.size, 1)
+})
+
+test('acepta una sesión automática que sigue vigente en el horario', async () => {
+  const result = await scanCall(studentScheduled, { token: makeToken(scheduledSessionId) })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.alreadyRegistered, false)
+  assert.ok(['presente', 'tardanza'].includes(result.body.status))
+
+  const attendance = await db
+    .collection('attendance')
+    .doc(scheduledSessionId + '_' + studentScheduled.uid)
+    .get()
+  assert.equal(attendance.exists, true)
+  assert.equal(attendance.data().origin, 'qr')
+})
+
+test('bloquea escaneos de clases canceladas o que ya no aplican', async () => {
+  const cancelled = await scanCall(studentCancelled, { token: makeToken(cancelledSessionId) })
+  assert.equal(cancelled.status, 409)
+  assert.equal(cancelled.body.code, 'session-cancelled')
+  assert.match(cancelled.body.message, /Clase suspendida por lluvia/)
+
+  const moved = await scanCall(studentMoved, { token: makeToken(movedSessionId) })
+  assert.equal(moved.status, 409)
+  assert.equal(moved.body.code, 'session-cancelled')
+
+  const holiday = await scanCall(studentHoliday, { token: makeToken(holidaySessionId) })
+  assert.equal(holiday.status, 409)
+  assert.equal(holiday.body.code, 'session-cancelled')
+  assert.match(holiday.body.message, /Feriado local/)
+
+  const noLonger = await scanCall(studentNoLonger, { token: makeToken(noLongerSessionId) })
+  assert.equal(noLonger.status, 409)
+  assert.equal(noLonger.body.code, 'session-cancelled')
+
+  for (const [sessionId, student] of [
+    [cancelledSessionId, studentCancelled],
+    [movedSessionId, studentMoved],
+    [holidaySessionId, studentHoliday],
+    [noLongerSessionId, studentNoLonger],
+  ]) {
+    const attendance = await db
+      .collection('attendance')
+      .doc(sessionId + '_' + student.uid)
+      .get()
+    assert.equal(attendance.exists, false)
+  }
+})
+
+test('bloquea escaneos después del fin del bloque aunque la ventana de tardanza siga abierta', async () => {
+  const result = await scanCall(studentBlockEnd, { token: makeToken(ids.blockEnd) })
+  assert.equal(result.status, 409)
+  assert.equal(result.body.code, 'window-closed')
+
+  const attendance = await db
+    .collection('attendance')
+    .doc(ids.blockEnd + '_' + studentBlockEnd.uid)
+    .get()
+  assert.equal(attendance.exists, false)
+})
+
+test('rechaza una matrícula activa pero aún no vigente al escanear', async () => {
+  const result = await scanCall(studentFuture, { token: makeToken(ids.active) })
+  assert.equal(result.status, 403)
+  assert.equal(result.body.code, 'not-enrolled')
+
+  const attendance = await db
+    .collection('attendance')
+    .doc(ids.active + '_' + studentFuture.uid)
+    .get()
+  assert.equal(attendance.exists, false)
 })

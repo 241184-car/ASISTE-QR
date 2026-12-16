@@ -20,3 +20,4 @@ export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS]
 
 export const SETTINGS_COLLECTION = 'settings'
 export const ATTENDANCE_SETTINGS_DOC = 'attendance'
+export const ATTENDANCE_TICK_DOC = 'attendance-tick'
