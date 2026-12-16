@@ -127,6 +127,13 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
   el administrador puede hacerlo para cualquier curso y es el único que modifica
   el calendario académico. Cada operación valida cuenta activa, rol, fechas y
   datos del curso dentro del servidor.
+- El panel administrativo gestiona los horarios legados mediante
+  `POST /api/admin/panel` (solo rol `administrador`): alta idempotente por
+  `requestId`, edición, activación/desactivación y eliminación con validación de
+  curso activo, día `0–6`, horas `HH:MM` en `America/Lima` y vigencia. Las
+  Security Rules mantienen `schedules` como solo lectura autenticada y escritura
+  exclusiva del Admin SDK; los horarios con versiones o historial incompatible
+  no se modifican ni eliminan desde este panel.
 - La primera versión de un horario legado se adapta desde su documento actual.
   Al añadir una versión, la transacción conserva el snapshot anterior, limita su
   vigencia y registra actor y motivo. No hay migración de producción ni cambios

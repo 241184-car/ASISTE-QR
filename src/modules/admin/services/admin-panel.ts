@@ -21,9 +21,17 @@ import {
   mapCourse,
   mapEnrollment,
   mapNotification,
+  mapSchedule,
   mapStudent,
   mapTeacher,
 } from '@/modules/academic/services/mappers'
+import {
+  createSchedule,
+  deleteSchedule,
+  setScheduleStatus,
+  updateSchedule,
+} from '@/modules/academic/services/schedule-commands'
+import { LIMA_DAY_NAMES } from '@/shared/attendance/rules'
 import {
   ATTENDANCE_SETTINGS_DOC,
   COLLECTIONS,
@@ -109,6 +117,39 @@ const rowMappers: Record<Exclude<AdminResource, 'settings'>, RowMapper> = {
       }
     )
   },
+  schedules(id, data) {
+    const schedule = mapSchedule(id, data)
+    return (
+      schedule && {
+        id,
+        title:
+          schedule.courseId +
+          ' · ' +
+          (LIMA_DAY_NAMES[schedule.dayOfWeek] ?? String(schedule.dayOfWeek)) +
+          ' ' +
+          schedule.startTime +
+          '–' +
+          schedule.endTime,
+        detail:
+          'Aula: ' +
+          (schedule.classroom || 'Sin aula') +
+          ' · Vigencia: ' +
+          schedule.validFrom +
+          ' a ' +
+          (schedule.validTo ?? 'indefinida'),
+        status: schedule.status,
+        schedule: {
+          courseId: schedule.courseId,
+          dayOfWeek: schedule.dayOfWeek,
+          startTime: schedule.startTime,
+          endTime: schedule.endTime,
+          classroom: schedule.classroom,
+          validFrom: schedule.validFrom,
+          validTo: schedule.validTo,
+        },
+      }
+    )
+  },
 }
 
 const PAGE_SIZE = 25
@@ -167,6 +208,36 @@ function number(data: Record<string, unknown>, key: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value))
     return invalid('Revisa el campo ' + key + '.')
   return value
+}
+
+function optionalText(data: Record<string, unknown>, key: string, max: number): string | undefined {
+  const value = data[key]
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string' || value.trim().length > max) {
+    return invalid('Revisa el campo ' + key + '.')
+  }
+  return value.trim()
+}
+
+function optionalNumber(data: Record<string, unknown>, key: string): number | undefined {
+  if (data[key] === undefined) return undefined
+  return number(data, key)
+}
+
+function nullableText(
+  data: Record<string, unknown>,
+  key: string,
+  max: number,
+): string | null | undefined {
+  if (data[key] === undefined) return undefined
+  if (data[key] === null) return null
+  const value = optionalText(data, key, max)
+  return value === '' ? null : value
+}
+
+function optionalId(data: Record<string, unknown>, key: string): string | undefined {
+  if (data[key] === undefined) return undefined
+  return id(data, key)
 }
 
 async function saveAcademicProfile(actor: ServerActor, data: Record<string, unknown>) {
@@ -279,6 +350,53 @@ export async function runAdminPanelCommand(
         notificationId: id(data, 'requestId'),
       })
       return 'Aviso enviado a la bandeja del usuario.'
+    }
+    case 'schedule':
+    case 'create-schedule': {
+      const result = await createSchedule(actor, {
+        requestId: id(data, 'requestId'),
+        courseId: id(data, 'courseId'),
+        dayOfWeek: number(data, 'dayOfWeek'),
+        startTime: text(data, 'startTime', 8),
+        endTime: text(data, 'endTime', 8),
+        classroom: optionalText(data, 'classroom', 120) ?? '',
+        validFrom: text(data, 'validFrom', 10),
+        validTo: nullableText(data, 'validTo', 10),
+        status: optionalText(data, 'status', 20) ?? 'activo',
+      })
+      return result.created ? 'Horario creado.' : 'El horario ya está registrado.'
+    }
+    case 'update-schedule':
+    case 'edit-schedule': {
+      const result = await updateSchedule(actor, {
+        scheduleId: id(data, 'scheduleId'),
+        courseId: optionalId(data, 'courseId'),
+        dayOfWeek: optionalNumber(data, 'dayOfWeek'),
+        startTime: optionalText(data, 'startTime', 8),
+        endTime: optionalText(data, 'endTime', 8),
+        classroom: optionalText(data, 'classroom', 120),
+        validFrom: optionalText(data, 'validFrom', 10),
+        validTo: nullableText(data, 'validTo', 10),
+        status: optionalText(data, 'status', 20),
+      })
+      return result.updated ? 'Horario actualizado.' : 'El horario ya tenía esos datos.'
+    }
+    case 'schedule-status':
+    case 'set-schedule-status': {
+      const status = text(data, 'status', 20)
+      const result = await setScheduleStatus(actor, {
+        scheduleId: id(data, 'scheduleId'),
+        status,
+      })
+      return result.updated
+        ? status === 'activo'
+          ? 'Horario activado.'
+          : 'Horario desactivado.'
+        : 'El horario ya tenía ese estado.'
+    }
+    case 'delete-schedule': {
+      await deleteSchedule(actor, { scheduleId: id(data, 'scheduleId') })
+      return 'Horario eliminado.'
     }
     case 'settings':
       await updateAttendanceSettings(actor, {

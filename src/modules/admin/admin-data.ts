@@ -5,12 +5,23 @@ export const ADMIN_RESOURCES = [
   'courses',
   'enrollments',
   'notifications',
+  'schedules',
   'settings',
 ] as const
 export type AdminResource = (typeof ADMIN_RESOURCES)[number]
 
 export function isAdminResource(value: unknown): value is AdminResource {
   return ADMIN_RESOURCES.some((resource) => resource === value)
+}
+
+export type AdminSchedule = {
+  courseId: string
+  dayOfWeek: number
+  startTime: string
+  endTime: string
+  classroom: string
+  validFrom: string
+  validTo: string | null
 }
 
 export type AdminRow = {
@@ -20,6 +31,7 @@ export type AdminRow = {
   status?: string
   role?: string
   code?: string
+  schedule?: AdminSchedule
 }
 
 export type AdminSettings = {

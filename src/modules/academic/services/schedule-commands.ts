@@ -72,6 +72,31 @@ type AcademicCalendarInput = {
   reason: string
 }
 
+type ScheduleFieldsInput = {
+  courseId: string
+  dayOfWeek: number
+  startTime: string
+  endTime: string
+  classroom?: string
+  validFrom: string
+  validTo?: string | null
+  status: string
+}
+
+type CreateScheduleInput = ScheduleFieldsInput & { requestId: string }
+
+type UpdateScheduleInput = {
+  scheduleId: string
+  courseId?: string
+  dayOfWeek?: number
+  startTime?: string
+  endTime?: string
+  classroom?: string
+  validFrom?: string
+  validTo?: string | null
+  status?: string
+}
+
 function badRequest(message: string): never {
   throw new HttpError(400, 'invalid-argument', message)
 }
@@ -240,6 +265,293 @@ function hasSameVersion(
     record.validFrom === draft.validFrom &&
     record.status === draft.status
   )
+}
+
+function normalizeScheduleStatus(value: unknown): 'activo' | 'inactivo' {
+  if (value !== 'activo' && value !== 'inactivo') {
+    badRequest('El estado del horario no es válido.')
+  }
+  return value
+}
+
+function normalizeScheduleFields(input: ScheduleFieldsInput) {
+  const courseId = requiredId(input.courseId, 'curso')
+  if (!Number.isInteger(input.dayOfWeek) || input.dayOfWeek < 0 || input.dayOfWeek > 6) {
+    badRequest('El día de la semana debe estar entre 0 (domingo) y 6 (sábado).')
+  }
+  if (
+    typeof input.startTime !== 'string' ||
+    typeof input.endTime !== 'string' ||
+    !isTime(input.startTime) ||
+    !isTime(input.endTime)
+  ) {
+    badRequest('Las horas del horario deben usar el formato HH:MM en America/Lima.')
+  }
+  if (timeSeconds(input.endTime) <= timeSeconds(input.startTime)) {
+    badRequest('La hora de fin debe ser posterior a la hora de inicio.')
+  }
+  if (typeof input.validFrom !== 'string' || !isDateKey(input.validFrom)) {
+    badRequest('La fecha de inicio de vigencia no es válida.')
+  }
+  let validTo: string | null = null
+  if (input.validTo !== undefined && input.validTo !== null && input.validTo !== '') {
+    if (typeof input.validTo !== 'string' || !isDateKey(input.validTo)) {
+      badRequest('La fecha final de vigencia no es válida.')
+    }
+    if (input.validTo < input.validFrom) {
+      badRequest('La fecha final de vigencia debe ser igual o posterior al inicio.')
+    }
+    validTo = input.validTo
+  }
+  if (input.classroom !== undefined && typeof input.classroom !== 'string') {
+    badRequest('El aula del horario no es válida.')
+  }
+  const classroom = (input.classroom ?? '').trim()
+  if (classroom.length > 120) badRequest('El aula del horario es demasiado larga.')
+
+  return {
+    courseId,
+    dayOfWeek: input.dayOfWeek,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    classroom,
+    validFrom: input.validFrom,
+    validTo,
+    status: normalizeScheduleStatus(input.status),
+  }
+}
+
+function sameScheduleFields(
+  schedule: {
+    courseId: string
+    dayOfWeek: number
+    startTime: string
+    endTime: string
+    classroom: string
+    validFrom: string
+    validTo: string | null
+    status: 'activo' | 'inactivo'
+  },
+  fields: ReturnType<typeof normalizeScheduleFields>,
+): boolean {
+  return (
+    schedule.courseId === fields.courseId &&
+    schedule.dayOfWeek === fields.dayOfWeek &&
+    schedule.startTime === fields.startTime &&
+    schedule.endTime === fields.endTime &&
+    schedule.classroom === fields.classroom &&
+    schedule.validFrom === fields.validFrom &&
+    schedule.validTo === fields.validTo &&
+    schedule.status === fields.status
+  )
+}
+
+export async function createSchedule(
+  actor: ServerActor,
+  input: CreateScheduleInput,
+): Promise<{ id: string; created: boolean }> {
+  requireRoles(actor, ADMIN)
+  const scheduleId = requiredId(input.requestId, 'horario')
+  const fields = normalizeScheduleFields(input)
+  const db = getAdminFirestore()
+  const scheduleRef = db.collection(COLLECTIONS.schedules).doc(scheduleId)
+
+  return db.runTransaction(async (transaction) => {
+    const [scheduleSnapshot, courseSnapshot] = await Promise.all([
+      transaction.get(scheduleRef),
+      transaction.get(db.collection(COLLECTIONS.courses).doc(fields.courseId)),
+    ])
+    if (!courseSnapshot.exists) notFound('El curso del horario no existe.')
+    const course = mapCourse(courseSnapshot.id, courseSnapshot.data())
+    if (!course) conflict('El curso del horario tiene datos inválidos.')
+    if (course.status !== 'activo') {
+      conflict('El curso debe estar activo para registrar horarios.')
+    }
+
+    if (scheduleSnapshot.exists) {
+      const existing = mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
+      if (!existing) conflict('El horario existente tiene datos inválidos.')
+      if (!sameScheduleFields(existing, fields)) {
+        conflict('Ya existe un horario distinto con ese identificador.')
+      }
+      return { id: scheduleId, created: false }
+    }
+
+    transaction.create(scheduleRef, {
+      ...fields,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    return { id: scheduleId, created: true }
+  })
+}
+
+export async function updateSchedule(
+  actor: ServerActor,
+  input: UpdateScheduleInput,
+): Promise<{ id: string; updated: boolean }> {
+  requireRoles(actor, ADMIN)
+  const scheduleId = requiredId(input.scheduleId, 'horario')
+  const db = getAdminFirestore()
+  const scheduleRef = db.collection(COLLECTIONS.schedules).doc(scheduleId)
+
+  return db.runTransaction(async (transaction) => {
+    const scheduleSnapshot = await transaction.get(scheduleRef)
+    if (!scheduleSnapshot.exists) notFound('El horario no existe.')
+    const existing = mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
+    if (!existing) conflict('El horario no tiene datos válidos.')
+
+    const fields = normalizeScheduleFields({
+      courseId: input.courseId ?? existing.courseId,
+      dayOfWeek: input.dayOfWeek ?? existing.dayOfWeek,
+      startTime: input.startTime ?? existing.startTime,
+      endTime: input.endTime ?? existing.endTime,
+      classroom: input.classroom !== undefined ? input.classroom : existing.classroom,
+      validFrom: input.validFrom ?? existing.validFrom,
+      validTo: input.validTo !== undefined ? input.validTo : existing.validTo,
+      status: input.status ?? existing.status,
+    })
+
+    const [courseSnapshot, versionsSnapshot] = await Promise.all([
+      transaction.get(db.collection(COLLECTIONS.courses).doc(fields.courseId)),
+      transaction.get(
+        db.collection(COLLECTIONS.scheduleVersions).where('scheduleId', '==', scheduleId).limit(1),
+      ),
+    ])
+    if (!courseSnapshot.exists) notFound('El curso del horario no existe.')
+    const course = mapCourse(courseSnapshot.id, courseSnapshot.data())
+    if (!course) conflict('El curso del horario tiene datos inválidos.')
+    if (course.status !== 'activo') {
+      conflict('El curso debe estar activo para actualizar sus horarios.')
+    }
+    if (versionsSnapshot.size > 0) {
+      conflict(
+        'El horario ya tiene versiones persistidas; los cambios deben hacerse mediante el versionado de horarios.',
+      )
+    }
+    if (sameScheduleFields(existing, fields)) return { id: scheduleId, updated: false }
+
+    const changesCore =
+      existing.courseId !== fields.courseId ||
+      existing.dayOfWeek !== fields.dayOfWeek ||
+      existing.startTime !== fields.startTime ||
+      existing.endTime !== fields.endTime ||
+      existing.classroom !== fields.classroom ||
+      existing.validFrom !== fields.validFrom ||
+      existing.validTo !== fields.validTo
+    if (changesCore) {
+      const [sessionsSnapshot, exceptionsSnapshot] = await Promise.all([
+        transaction.get(
+          db.collection(COLLECTIONS.sessions).where('scheduleId', '==', scheduleId).limit(1),
+        ),
+        transaction.get(
+          db
+            .collection(COLLECTIONS.scheduleExceptions)
+            .where('scheduleId', '==', scheduleId)
+            .limit(1),
+        ),
+      ])
+      if (sessionsSnapshot.size > 0) {
+        conflict('No se puede cambiar el horario porque ya tiene sesiones registradas.')
+      }
+      if (exceptionsSnapshot.size > 0) {
+        conflict('No se puede cambiar el horario porque ya tiene excepciones registradas.')
+      }
+    }
+
+    transaction.update(scheduleRef, {
+      ...fields,
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    return { id: scheduleId, updated: true }
+  })
+}
+
+export async function setScheduleStatus(
+  actor: ServerActor,
+  input: { scheduleId: string; status: string },
+): Promise<{ id: string; updated: boolean }> {
+  requireRoles(actor, ADMIN)
+  const scheduleId = requiredId(input.scheduleId, 'horario')
+  const status = normalizeScheduleStatus(input.status)
+  const db = getAdminFirestore()
+  const scheduleRef = db.collection(COLLECTIONS.schedules).doc(scheduleId)
+
+  return db.runTransaction(async (transaction) => {
+    const scheduleSnapshot = await transaction.get(scheduleRef)
+    if (!scheduleSnapshot.exists) notFound('El horario no existe.')
+    const existing = mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
+    if (!existing) conflict('El horario no tiene datos válidos.')
+
+    const [courseSnapshot, versionsSnapshot] = await Promise.all([
+      transaction.get(db.collection(COLLECTIONS.courses).doc(existing.courseId)),
+      transaction.get(
+        db.collection(COLLECTIONS.scheduleVersions).where('scheduleId', '==', scheduleId).limit(1),
+      ),
+    ])
+    if (!courseSnapshot.exists) notFound('El curso del horario no existe.')
+    const course = mapCourse(courseSnapshot.id, courseSnapshot.data())
+    if (!course) conflict('El curso del horario tiene datos inválidos.')
+    if (course.status !== 'activo') {
+      conflict('El curso debe estar activo para cambiar el estado de sus horarios.')
+    }
+    if (versionsSnapshot.size > 0) {
+      conflict(
+        'El horario ya tiene versiones persistidas; el estado debe cambiarse mediante el versionado de horarios.',
+      )
+    }
+    if (existing.status === status) return { id: scheduleId, updated: false }
+
+    transaction.update(scheduleRef, {
+      status,
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+    return { id: scheduleId, updated: true }
+  })
+}
+
+export async function deleteSchedule(
+  actor: ServerActor,
+  input: { scheduleId: string },
+): Promise<{ id: string; deleted: boolean }> {
+  requireRoles(actor, ADMIN)
+  const scheduleId = requiredId(input.scheduleId, 'horario')
+  const db = getAdminFirestore()
+  const scheduleRef = db.collection(COLLECTIONS.schedules).doc(scheduleId)
+
+  return db.runTransaction(async (transaction) => {
+    const scheduleSnapshot = await transaction.get(scheduleRef)
+    if (!scheduleSnapshot.exists) notFound('El horario no existe.')
+    const existing = mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
+    if (!existing) conflict('El horario no tiene datos válidos.')
+
+    const [versionsSnapshot, sessionsSnapshot, exceptionsSnapshot] = await Promise.all([
+      transaction.get(
+        db.collection(COLLECTIONS.scheduleVersions).where('scheduleId', '==', scheduleId).limit(1),
+      ),
+      transaction.get(
+        db.collection(COLLECTIONS.sessions).where('scheduleId', '==', scheduleId).limit(1),
+      ),
+      transaction.get(
+        db
+          .collection(COLLECTIONS.scheduleExceptions)
+          .where('scheduleId', '==', scheduleId)
+          .limit(1),
+      ),
+    ])
+    if (versionsSnapshot.size > 0) {
+      conflict('No se puede eliminar un horario con versiones persistidas.')
+    }
+    if (sessionsSnapshot.size > 0) {
+      conflict('No se puede eliminar un horario con sesiones registradas.')
+    }
+    if (exceptionsSnapshot.size > 0) {
+      conflict('No se puede eliminar un horario con excepciones registradas.')
+    }
+
+    transaction.delete(scheduleRef)
+    return { id: scheduleId, deleted: true }
+  })
 }
 
 export async function createScheduleVersion(

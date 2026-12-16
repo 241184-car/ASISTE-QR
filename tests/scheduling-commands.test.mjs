@@ -5,8 +5,12 @@ import { getFirestore } from 'firebase-admin/firestore'
 import { HttpError } from '../src/lib/firebase/server-auth.ts'
 import {
   createAcademicCalendarEntry,
+  createSchedule,
   createScheduleException,
   createScheduleVersion,
+  deleteSchedule,
+  setScheduleStatus,
+  updateSchedule,
 } from '../src/modules/academic/services/schedule-commands.ts'
 import { COLLECTIONS } from '../src/shared/models/collections.ts'
 import { scheduleExceptionDocId, scheduleVersionDocId } from '../src/shared/models/ids.ts'
@@ -25,6 +29,9 @@ const IDS = {
   courseOther: 'schedule-course-other',
   schedule: 'schedule-legacy',
   scheduleOther: 'schedule-foreign',
+  adminCourse: 'schedule-admin-course',
+  inactiveCourse: 'schedule-admin-inactive-course',
+  adminSchedule: 'schedule-admin-created',
 }
 const stamp = new Date('2026-12-01T12:00:00Z')
 const app = initializeApp({ projectId }, `scheduling-${Date.now()}`)
@@ -80,6 +87,12 @@ async function seedSchedule(scheduleId, courseId, overrides = {}) {
 
 await seedCourse(IDS.course, IDS.teacher)
 await seedCourse(IDS.courseOther, IDS.teacherOther)
+await seedCourse(IDS.adminCourse, IDS.teacher)
+await seedCourse(IDS.inactiveCourse, IDS.teacher)
+await db
+  .collection(COLLECTIONS.courses)
+  .doc(IDS.inactiveCourse)
+  .set({ status: 'cerrado' }, { merge: true })
 await seedSchedule(IDS.schedule, IDS.course)
 await seedSchedule(IDS.scheduleOther, IDS.courseOther)
 
@@ -328,6 +341,171 @@ test('no se puede modificar un horario con una sesión futura ya materializada',
         reason: 'Cambio con sesión materializada',
       }),
     (error) => error instanceof HttpError && error.status === 409,
+  )
+})
+
+test('administración crea, valida, actualiza, cambia estado y elimina horarios legados', async () => {
+  const input = {
+    requestId: IDS.adminSchedule,
+    courseId: IDS.adminCourse,
+    dayOfWeek: 3,
+    startTime: '09:00',
+    endTime: '11:00',
+    classroom: 'A-101',
+    validFrom: '2026-03-01',
+    validTo: null,
+    status: 'activo',
+  }
+
+  for (const unauthorized of [teacher, teacherOther, student]) {
+    await assert.rejects(
+      () => createSchedule(unauthorized, input),
+      (error) => error instanceof HttpError && error.status === 403,
+    )
+  }
+  for (const invalid of [
+    { ...input, requestId: IDS.adminSchedule + '-day', dayOfWeek: 7 },
+    { ...input, requestId: IDS.adminSchedule + '-time', startTime: '25:00' },
+    { ...input, requestId: IDS.adminSchedule + '-range', endTime: '08:00' },
+    { ...input, requestId: IDS.adminSchedule + '-date', validFrom: '2026-02-30' },
+    { ...input, requestId: IDS.adminSchedule + '-valid-to', validTo: '2026-02-01' },
+    { ...input, requestId: IDS.adminSchedule + '-status', status: 'suspendido' },
+  ]) {
+    await assert.rejects(
+      () => createSchedule(admin, invalid),
+      (error) => error instanceof HttpError && error.status === 400,
+    )
+  }
+  await assert.rejects(
+    () =>
+      createSchedule(admin, {
+        ...input,
+        requestId: IDS.adminSchedule + '-missing',
+        courseId: 'curso-inexistente',
+      }),
+    (error) => error instanceof HttpError && error.status === 404,
+  )
+  await assert.rejects(
+    () =>
+      createSchedule(admin, {
+        ...input,
+        requestId: IDS.adminSchedule + '-inactive',
+        courseId: IDS.inactiveCourse,
+      }),
+    (error) => error instanceof HttpError && error.status === 409,
+  )
+
+  const first = await createSchedule(admin, input)
+  assert.deepEqual(first, { id: IDS.adminSchedule, created: true })
+  const repeated = await createSchedule(admin, input)
+  assert.deepEqual(repeated, { id: IDS.adminSchedule, created: false })
+  await assert.rejects(
+    () => createSchedule(admin, { ...input, classroom: 'B-202' }),
+    (error) => error instanceof HttpError && error.status === 409,
+  )
+  const saved = await db.collection(COLLECTIONS.schedules).doc(IDS.adminSchedule).get()
+  assert.equal(saved.get('courseId'), IDS.adminCourse)
+  assert.equal(saved.get('dayOfWeek'), 3)
+  assert.equal(saved.get('validTo'), null)
+
+  const updated = await updateSchedule(admin, {
+    scheduleId: IDS.adminSchedule,
+    dayOfWeek: 2,
+    startTime: '10:00',
+    endTime: '12:00',
+    classroom: 'B-202',
+    status: 'inactivo',
+  })
+  assert.deepEqual(updated, { id: IDS.adminSchedule, updated: true })
+  const afterUpdate = await db.collection(COLLECTIONS.schedules).doc(IDS.adminSchedule).get()
+  assert.equal(afterUpdate.get('dayOfWeek'), 2)
+  assert.equal(afterUpdate.get('startTime'), '10:00')
+  assert.equal(afterUpdate.get('status'), 'inactivo')
+  const repeatedUpdate = await updateSchedule(admin, {
+    scheduleId: IDS.adminSchedule,
+    dayOfWeek: 2,
+    startTime: '10:00',
+    endTime: '12:00',
+    classroom: 'B-202',
+    status: 'inactivo',
+  })
+  assert.deepEqual(repeatedUpdate, { id: IDS.adminSchedule, updated: false })
+  await assert.rejects(
+    () => updateSchedule(admin, { scheduleId: IDS.adminSchedule, endTime: '09:00' }),
+    (error) => error instanceof HttpError && error.status === 400,
+  )
+
+  assert.deepEqual(
+    await setScheduleStatus(admin, { scheduleId: IDS.adminSchedule, status: 'activo' }),
+    {
+      id: IDS.adminSchedule,
+      updated: true,
+    },
+  )
+  assert.deepEqual(
+    await setScheduleStatus(admin, { scheduleId: IDS.adminSchedule, status: 'activo' }),
+    {
+      id: IDS.adminSchedule,
+      updated: false,
+    },
+  )
+  await assert.rejects(
+    () => setScheduleStatus(admin, { scheduleId: IDS.adminSchedule, status: 'otro' }),
+    (error) => error instanceof HttpError && error.status === 400,
+  )
+  await assert.rejects(
+    () => setScheduleStatus(teacher, { scheduleId: IDS.adminSchedule, status: 'inactivo' }),
+    (error) => error instanceof HttpError && error.status === 403,
+  )
+
+  await db
+    .collection(COLLECTIONS.sessions)
+    .doc(`${IDS.adminSchedule}_2027-04-05`)
+    .set({
+      scheduleId: IDS.adminSchedule,
+      courseId: IDS.adminCourse,
+      teacherUid: IDS.teacher,
+      dateKey: '2027-04-05',
+      startsAt: new Date('2027-04-05T15:00:00Z'),
+      closesAt: new Date('2027-04-05T17:00:00Z'),
+      status: 'programada',
+      openedBy: null,
+      closedAt: null,
+      createdAt: stamp,
+      updatedAt: stamp,
+    })
+  await assert.rejects(
+    () => updateSchedule(admin, { scheduleId: IDS.adminSchedule, classroom: 'C-303' }),
+    (error) => error instanceof HttpError && error.status === 409,
+  )
+  await assert.rejects(
+    () => deleteSchedule(admin, { scheduleId: IDS.adminSchedule }),
+    (error) => error instanceof HttpError && error.status === 409,
+  )
+  assert.deepEqual(
+    await setScheduleStatus(admin, { scheduleId: IDS.adminSchedule, status: 'inactivo' }),
+    {
+      id: IDS.adminSchedule,
+      updated: true,
+    },
+  )
+  await db.collection(COLLECTIONS.sessions).doc(`${IDS.adminSchedule}_2027-04-05`).delete()
+
+  await assert.rejects(
+    () => deleteSchedule(teacher, { scheduleId: IDS.adminSchedule }),
+    (error) => error instanceof HttpError && error.status === 403,
+  )
+  assert.deepEqual(await deleteSchedule(admin, { scheduleId: IDS.adminSchedule }), {
+    id: IDS.adminSchedule,
+    deleted: true,
+  })
+  assert.equal(
+    (await db.collection(COLLECTIONS.schedules).doc(IDS.adminSchedule).get()).exists,
+    false,
+  )
+  await assert.rejects(
+    () => deleteSchedule(admin, { scheduleId: IDS.adminSchedule }),
+    (error) => error instanceof HttpError && error.status === 404,
   )
 })
 

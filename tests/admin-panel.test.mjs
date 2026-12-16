@@ -290,3 +290,151 @@ test('muestra, valida y regenera el código de matrícula del curso', async () =
     404,
   )
 })
+
+test('gestiona horarios por curso con permisos, validaciones y refresco del listado', async () => {
+  const courseId = 'curso-horario-' + suffix
+  const createdCourse = await call(admin, '', {
+    operation: 'course',
+    requestId: courseId,
+    code: 'INF-05',
+    name: 'Curso con horario',
+    period: '2026-2',
+    teacherUid: teacher.uid,
+  })
+  assert.equal(createdCourse.status, 200)
+
+  const inactiveCourseId = 'curso-cerrado-' + suffix
+  await db.collection('courses').doc(inactiveCourseId).set({
+    code: 'INF-06',
+    name: 'Curso cerrado',
+    period: '2026-2',
+    cycle: '',
+    section: '',
+    teacherUid: teacher.uid,
+    enrollmentCode: '',
+    status: 'cerrado',
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now(),
+  })
+
+  const scheduleId = 'horario-' + suffix
+  const schedule = {
+    operation: 'schedule',
+    requestId: scheduleId,
+    courseId,
+    dayOfWeek: 3,
+    startTime: '09:00',
+    endTime: '11:00',
+    classroom: 'A-101',
+    validFrom: '2026-03-01',
+    validTo: '',
+    status: 'activo',
+  }
+
+  for (const account of [teacher, student, suspended]) {
+    assert.equal((await call(account, '', schedule)).status, 403)
+    assert.equal((await call(account, 'resource=schedules')).status, 403)
+  }
+
+  for (const invalid of [
+    { ...schedule, requestId: scheduleId + '-day', dayOfWeek: 7 },
+    { ...schedule, requestId: scheduleId + '-time', startTime: '25:00' },
+    { ...schedule, requestId: scheduleId + '-order', endTime: '08:00' },
+    { ...schedule, requestId: scheduleId + '-date', validFrom: '2026-02-30' },
+    { ...schedule, requestId: scheduleId + '-valid-to', validTo: '2026-02-01' },
+    { ...schedule, requestId: scheduleId + '-status', status: 'suspendido' },
+  ]) {
+    assert.equal((await call(admin, '', invalid)).status, 400)
+  }
+  assert.equal(
+    (
+      await call(admin, '', {
+        ...schedule,
+        requestId: scheduleId + '-missing',
+        courseId: 'no-existe-' + suffix,
+      })
+    ).status,
+    404,
+  )
+  assert.equal(
+    (
+      await call(admin, '', {
+        ...schedule,
+        requestId: scheduleId + '-inactive',
+        courseId: inactiveCourseId,
+      })
+    ).status,
+    409,
+  )
+
+  const created = await call(admin, '', schedule)
+  assert.equal(created.status, 200)
+  assert.match(created.body.message, /Horario creado/)
+  assert.equal((await call(admin, '', schedule)).status, 200)
+  assert.equal((await db.collection('schedules').where('courseId', '==', courseId).get()).size, 1)
+  assert.equal((await call(admin, '', { ...schedule, classroom: 'B-202' })).status, 409)
+
+  let page = await call(admin, 'resource=schedules')
+  assert.equal(page.status, 200)
+  let row = page.body.rows.find((item) => item.id === scheduleId)
+  assert.ok(row)
+  assert.deepEqual(row.schedule, {
+    courseId,
+    dayOfWeek: 3,
+    startTime: '09:00',
+    endTime: '11:00',
+    classroom: 'A-101',
+    validFrom: '2026-03-01',
+    validTo: null,
+  })
+  assert.equal(row.status, 'activo')
+
+  const update = {
+    operation: 'update-schedule',
+    scheduleId,
+    dayOfWeek: 4,
+    startTime: '10:00',
+    endTime: '12:00',
+    classroom: 'B-202',
+    validFrom: '2026-03-01',
+    validTo: '',
+    status: 'activo',
+  }
+  assert.equal((await call(teacher, '', update)).status, 403)
+  assert.equal((await call(admin, '', { ...update, endTime: '09:00' })).status, 400)
+  assert.equal((await call(admin, '', update)).status, 200)
+  page = await call(admin, 'resource=schedules')
+  row = page.body.rows.find((item) => item.id === scheduleId)
+  assert.equal(row.schedule.dayOfWeek, 4)
+  assert.equal(row.schedule.startTime, '10:00')
+  assert.equal(row.schedule.classroom, 'B-202')
+
+  const deactivate = { operation: 'schedule-status', scheduleId, status: 'inactivo' }
+  assert.equal((await call(teacher, '', deactivate)).status, 403)
+  assert.equal((await call(admin, '', deactivate)).status, 200)
+  assert.equal((await call(admin, '', { ...deactivate, status: 'otro' })).status, 400)
+  page = await call(admin, 'resource=schedules')
+  row = page.body.rows.find((item) => item.id === scheduleId)
+  assert.equal(row.status, 'inactivo')
+  assert.equal((await call(admin, '', { ...deactivate, status: 'activo' })).status, 200)
+
+  const deleteRequest = { operation: 'delete-schedule', scheduleId }
+  assert.equal((await call(teacher, '', deleteRequest)).status, 403)
+  assert.equal((await call(admin, '', deleteRequest)).status, 200)
+  page = await call(admin, 'resource=schedules')
+  assert.equal(
+    page.body.rows.some((item) => item.id === scheduleId),
+    false,
+  )
+  assert.equal((await db.collection('schedules').doc(scheduleId).get()).exists, false)
+  assert.equal((await call(admin, '', { operation: 'delete-schedule', scheduleId })).status, 404)
+  assert.equal(
+    (
+      await call(admin, '', {
+        operation: 'delete-schedule',
+        scheduleId: 'no-existe-' + suffix,
+      })
+    ).status,
+    404,
+  )
+})
