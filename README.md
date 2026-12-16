@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ASISTE QR
 
 Sistema de asistencia académica de la Universidad Nacional Micaela Bastidas. La aplicación usa Next.js 16, React, TypeScript y Tailwind CSS. La autenticación, el modelo de datos, los paneles de administrador, docente y estudiante y el registro de asistencia mediante QR dinámico se pueden verificar con emuladores de Firebase.
@@ -42,3 +43,6 @@ pnpm emulators:demo
 - [Modelo de datos](docs/DATABASE.md) define las entidades previstas, los permisos y la integridad.
 - [Despliegue](docs/DEPLOYMENT.md) describe la verificación de producción y los requisitos de una publicación futura.
 - [Contribución](docs/CONTRIBUTING.md) describe la organización y las comprobaciones de cambios.
+=======
+# ASISTE-QR
+>>>>>>> 02973f7329dc2b7084020841573043276529ba1a
