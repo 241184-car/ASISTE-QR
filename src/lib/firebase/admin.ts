@@ -9,6 +9,8 @@ import {
 } from 'firebase-admin/app'
 import { getAuth, type Auth } from 'firebase-admin/auth'
 import { getFirestore, type Firestore } from 'firebase-admin/firestore'
+import { logServerError } from '@/lib/observability'
+import { readServiceAccountFromEnv, type ServiceAccountCredentials } from './service-account'
 
 const ADMIN_APP_NAME = 'asiste-qr-admin'
 
@@ -22,16 +24,18 @@ export function isFirebaseEmulator(): boolean {
 export function isFirebaseAdminConfigured(): boolean {
   return (
     Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON) ||
+    Boolean(process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) ||
     Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS) ||
     isFirebaseEmulator()
   )
 }
 
-function resolveProjectId(): string {
+function resolveProjectId(accountProjectId: string | null): string {
   const projectId =
     process.env.FIREBASE_PROJECT_ID ||
     process.env.GCLOUD_PROJECT ||
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    accountProjectId
 
   if (!projectId) {
     throw new Error(
@@ -41,21 +45,15 @@ function resolveProjectId(): string {
   return projectId
 }
 
-function readServiceAccount(): ServiceAccount {
-  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
-  if (!raw) throw new Error('Firebase Admin: FIREBASE_SERVICE_ACCOUNT_JSON está vacío.')
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new Error('Firebase Admin: FIREBASE_SERVICE_ACCOUNT_JSON no contiene JSON válido.')
+function toServiceAccount(
+  credentials: ServiceAccountCredentials,
+  projectId: string,
+): ServiceAccount {
+  return {
+    projectId,
+    clientEmail: credentials.account.clientEmail,
+    privateKey: credentials.account.privateKey,
   }
-
-  if (typeof parsed !== 'object' || parsed === null) {
-    throw new Error('Firebase Admin: la cuenta de servicio no tiene el formato esperado.')
-  }
-  return parsed as ServiceAccount
 }
 
 export function getAdminApp(): App {
@@ -67,19 +65,33 @@ export function getAdminApp(): App {
     return existing
   }
 
-  const projectId = resolveProjectId()
-  const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+  let source = 'application-default'
+  try {
+    const credentials = readServiceAccountFromEnv()
+    const projectId = resolveProjectId(credentials?.account.projectId ?? null)
 
-  if (serviceAccount) {
-    cachedApp = initializeApp({ projectId, credential: cert(readServiceAccount()) }, ADMIN_APP_NAME)
-  } else if (isFirebaseEmulator()) {
-    // Los emuladores no validan credenciales: nunca se usa esto en producción.
-    cachedApp = initializeApp({ projectId }, ADMIN_APP_NAME)
-  } else {
-    cachedApp = initializeApp({ projectId, credential: applicationDefault() }, ADMIN_APP_NAME)
+    if (credentials) {
+      source = credentials.source
+      cachedApp = initializeApp(
+        { projectId, credential: cert(toServiceAccount(credentials, projectId)) },
+        ADMIN_APP_NAME,
+      )
+    } else if (isFirebaseEmulator()) {
+      // Los emuladores no validan credenciales: nunca se usa esto en producción.
+      source = 'emulator'
+      cachedApp = initializeApp({ projectId }, ADMIN_APP_NAME)
+    } else {
+      cachedApp = initializeApp({ projectId, credential: applicationDefault() }, ADMIN_APP_NAME)
+    }
+
+    if (source !== 'emulator') {
+      console.info('[firebase-admin] SDK inicializado', { projectId, source })
+    }
+    return cachedApp
+  } catch (error) {
+    logServerError('firebase-admin', error, { source, emulator: isFirebaseEmulator() })
+    throw error
   }
-
-  return cachedApp
 }
 
 export function getAdminFirestore(): Firestore {

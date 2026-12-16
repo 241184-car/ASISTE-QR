@@ -1,13 +1,10 @@
 import 'server-only'
 import { FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { getAdminFirestore } from '@/lib/firebase/admin'
+import { logServerError } from '@/lib/observability'
 import { HttpError, type ServerActor } from '@/lib/firebase/server-auth'
 import { limaDateParts } from '@/shared/attendance/rules'
-import {
-  ATTENDANCE_TICK_DOC,
-  COLLECTIONS,
-  SETTINGS_COLLECTION,
-} from '@/shared/models/collections'
+import { ATTENDANCE_TICK_DOC, COLLECTIONS, SETTINGS_COLLECTION } from '@/shared/models/collections'
 import {
   advanceAllPreparedSessions,
   prepareAllSessions,
@@ -115,8 +112,14 @@ export async function runAttendanceTick(now: Date = new Date()): Promise<Attenda
       created += result.created
       existing += result.existing
       skipped += result.skipped
-    } catch {
+    } catch (error) {
+      // No se aborta el tick completo por una sesión: se registra la causa
+      // real y se informa en el contador `failed`.
       failed += 1
+      logServerError('attendance-tick:absences', error, {
+        sessionId: document.id,
+        dateKey,
+      })
     }
   }
 
@@ -141,7 +144,8 @@ export async function runAttendanceTick(now: Date = new Date()): Promise<Attenda
     const snapshot = await transaction.get(tickRef)
     const previous = snapshot.exists ? snapshot.get('lastTickAt') : null
     const previousRuns = snapshot.exists ? snapshot.get('runs') : null
-    const runsValue = typeof previousRuns === 'number' && Number.isInteger(previousRuns) ? previousRuns : 0
+    const runsValue =
+      typeof previousRuns === 'number' && Number.isInteger(previousRuns) ? previousRuns : 0
 
     if (previous instanceof Timestamp && previous.toMillis() >= now.getTime()) {
       return { stale: true, lastTickAt: previous.toDate(), runs: runsValue }

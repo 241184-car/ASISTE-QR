@@ -5,11 +5,7 @@ import { getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { executeAttendanceTick } from '../src/modules/attendance/services/attendance-tick-endpoint.ts'
 import { runAttendanceTick } from '../src/modules/attendance/services/attendance-tick.ts'
 import { COLLECTIONS } from '../src/shared/models/collections.ts'
-import {
-  attendanceDocId,
-  enrollmentDocId,
-  sessionDocId,
-} from '../src/shared/models/ids.ts'
+import { attendanceDocId, enrollmentDocId, sessionDocId } from '../src/shared/models/ids.ts'
 
 const baseProjectId = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID
 if (!process.env.FIRESTORE_EMULATOR_HOST || !baseProjectId?.startsWith('demo-')) {
@@ -99,8 +95,10 @@ await seedEnrollment(ids.studentB, activeSince)
 // Matrícula activa en el sistema, pero aún no vigente durante la clase de marzo.
 await seedEnrollment(ids.studentFuture, startsInFuture)
 
-test('protege el endpoint del tick con CRON_SECRET y responde con códigos claros', async () => {
+test('protege el endpoint del tick con CRON_SECRET y responde con códigos claros', async (t) => {
   const previousSecret = process.env.CRON_SECRET
+  const errorLog = t.mock.method(console, 'error', () => {})
+  const infoLog = t.mock.method(console, 'info', () => {})
   let executed = 0
   const fixture = {
     ok: true,
@@ -138,6 +136,12 @@ test('protege el endpoint del tick con CRON_SECRET y responde con códigos claro
     )
     assert.equal(unconfigured.status, 503)
     assert.equal(unconfigured.body.code, 'cron-not-configured')
+    assert.ok(
+      errorLog.mock.calls.some((call) =>
+        /CRON_SECRET no está configurado/.test(String(call.arguments[0])),
+      ),
+      'la falta de CRON_SECRET debe quedar registrada',
+    )
 
     process.env.CRON_SECRET = `tick-secret-${suffix}-abcdefghijklmnopqrstuvwxyz`
     const missing = await call(
@@ -165,6 +169,9 @@ test('protege el endpoint del tick con CRON_SECRET y responde con códigos claro
     assert.equal(ok.status, 200)
     assert.deepEqual(ok.body, fixture)
     assert.equal(executed, 1)
+    assert.equal(infoLog.mock.callCount(), 1)
+    assert.equal(infoLog.mock.calls[0].arguments[0], '[attendance-tick] ejecución completada')
+    assert.equal(infoLog.mock.calls[0].arguments[1].runs, fixture.runs)
 
     const failing = await call(
       new Request('http://localhost/api/internal/attendance/tick', {
@@ -176,6 +183,13 @@ test('protege el endpoint del tick con CRON_SECRET y responde con códigos claro
       },
     )
     assert.equal(failing.status, 500)
+    assert.equal(failing.body.code, 'internal')
+    const failingLog = errorLog.mock.calls
+      .map((call) => call.arguments)
+      .find((args) => args[1]?.message === 'fallo inesperado')
+    assert.ok(failingLog, 'el error inesperado debe registrarse con su mensaje')
+    assert.match(String(failingLog[0]), /^\[attendance-tick\]/)
+    assert.match(String(failingLog[1].stack), /fallo inesperado/)
   } finally {
     if (previousSecret === undefined) delete process.env.CRON_SECRET
     else process.env.CRON_SECRET = previousSecret
@@ -237,9 +251,9 @@ test('prepara, avanza y genera ausencias con contadores idempotentes', async () 
     (await sessionRef(ids.schedule).get()).get('updatedAt').toMillis(),
     activeSession.get('updatedAt').toMillis(),
   )
-  const closedAbsenceTime = (
-    await attendanceRef(closedSessionId, ids.studentA).get()
-  ).get('createdAt').toMillis()
+  const closedAbsenceTime = (await attendanceRef(closedSessionId, ids.studentA).get())
+    .get('createdAt')
+    .toMillis()
   assert.equal(
     (await attendanceRef(closedSessionId, ids.studentA).get()).get('createdAt').toMillis(),
     closedAbsenceTime,

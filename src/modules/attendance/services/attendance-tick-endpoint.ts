@@ -1,5 +1,6 @@
 import 'server-only'
 import { timingSafeEqual } from 'node:crypto'
+import { logServerError } from '@/lib/observability'
 import { HttpError } from '@/lib/firebase/server-auth'
 import {
   runAttendanceTick,
@@ -12,6 +13,8 @@ export type AttendanceTickHttpResult = {
   status: number
   body: unknown
 }
+
+const INTERNAL_ERROR_MESSAGE = 'No se pudo ejecutar el tick de asistencia.'
 
 function failure(status: number, code: string, message: string): AttendanceTickHttpResult {
   return { status, body: { message, code } }
@@ -35,10 +38,24 @@ function secretsMatch(provided: string, expected: string): boolean {
   return timingSafeEqual(left, right)
 }
 
+function logTickResult(result: AttendanceTickResult): void {
+  console.info('[attendance-tick] ejecución completada', {
+    dateKey: result.dateKey,
+    stale: result.stale,
+    runs: result.runs,
+    prepared: result.counters.prepared,
+    advanced: result.counters.advanced,
+    absences: result.counters.absences,
+  })
+}
+
 /**
  * Tick programado de asistencia. Se invoca desde un scheduler externo
  * autenticado con `Authorization: Bearer <CRON_SECRET>`; no usa Cloud Functions
  * ni Cloud Scheduler. La hora siempre es la del servidor.
+ *
+ * Cualquier fallo se registra con `console.error` (mensaje, stack y causa)
+ * antes de responder 500, para que quede visible en los runtime logs.
  */
 export async function executeAttendanceTick(
   request: Request,
@@ -46,11 +63,8 @@ export async function executeAttendanceTick(
 ): Promise<AttendanceTickHttpResult> {
   const expected = configuredSecret()
   if (!expected) {
-    return failure(
-      503,
-      'cron-not-configured',
-      'CRON_SECRET no está configurado en el servidor.',
-    )
+    console.error('[attendance-tick] CRON_SECRET no está configurado; se rechaza la ejecución.')
+    return failure(503, 'cron-not-configured', 'CRON_SECRET no está configurado en el servidor.')
   }
 
   const provided = readBearer(request)
@@ -61,12 +75,33 @@ export async function executeAttendanceTick(
     return failure(403, 'forbidden', 'El secreto de automatización no es válido.')
   }
 
+  const startedAt = Date.now()
   try {
-    return { status: 200, body: await runTick() }
+    const result = await runTick()
+    logTickResult(result)
+    return { status: 200, body: result }
   } catch (error) {
+    const elapsedMs = Date.now() - startedAt
     if (error instanceof HttpError) {
+      if (error.status >= 500) {
+        logServerError('attendance-tick', error, {
+          status: error.status,
+          code: error.code,
+          elapsedMs,
+        })
+      } else {
+        // Un 4xx del dominio indica datos o configuración a revisar, no un bug.
+        console.warn('[attendance-tick] ejecución rechazada', {
+          status: error.status,
+          code: error.code,
+          message: error.message,
+          elapsedMs,
+        })
+      }
       return failure(error.status, error.code, error.message)
     }
-    return failure(500, 'internal', 'No se pudo ejecutar el tick de asistencia.')
+
+    logServerError('attendance-tick', error, { status: 500, elapsedMs })
+    return failure(500, 'internal', INTERNAL_ERROR_MESSAGE)
   }
 }

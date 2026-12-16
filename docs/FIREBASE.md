@@ -70,9 +70,13 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
 
 - El modelo completo está en `src/shared/models/` y documentado en
   [DATABASE.md](DATABASE.md).
-- `src/lib/firebase/admin.ts` inicializa `firebase-admin` solo en servidor, con
-  `FIREBASE_SERVICE_ACCOUNT_JSON` (o credenciales por defecto) y detección
-  automática del emulador.
+- `src/lib/firebase/admin.ts` inicializa `firebase-admin` solo en servidor. Acepta
+  la cuenta de servicio como JSON (`FIREBASE_SERVICE_ACCOUNT_JSON`, plano o
+  "stringificado") o separada en `FIREBASE_CLIENT_EMAIL` + `FIREBASE_PRIVATE_KEY`,
+  normaliza claves con `\n` escapados y detecta el emulador automáticamente. Los
+  errores de inicialización se registran con `[firebase-admin]` antes de fallar.
+- Los errores del servidor se registran con mensaje, stack y causa mediante
+  `src/lib/observability.ts`; nunca se responde un 500 silencioso.
 - `src/lib/firebase/server-auth.ts` verifica el ID token y toma el rol del custom
   claim `role`; nunca de datos enviados por el cliente.
 - `src/modules/academic/services/admin-commands.ts` concentra las mutaciones
@@ -188,3 +192,21 @@ ID `demo-*` y los emuladores no acceden a servicios no emulados.
 Desplegar reglas e índices (`firebase deploy --only firestore`) y crear las
 cuentas de docente/administrador queda pendiente hasta que la consola esté
 activada y el usuario lo autorice.
+
+## Tick programado de asistencia
+
+- `POST /api/internal/attendance/tick` exige `Authorization: Bearer <CRON_SECRET>`
+  con comparación en tiempo constante. Sin secreto responde 401/403 sin ejecutar
+  nada; si `CRON_SECRET` falta en el servidor responde 503 `cron-not-configured`
+  y lo deja en los logs.
+- El tick materializa las sesiones de hoy, avanza las preparadas automáticamente,
+  genera ausencias en lotes acotados y guarda `lastTickAt`/contadores de forma
+  idempotente. Las sesiones manuales no se cierran solas.
+- Cada ejecución correcta deja `[attendance-tick] ejecución completada` con los
+  contadores. Los fallos se registran con `[attendance-tick]` (mensaje, stack y
+  causa) o `[attendance-tick:absences]` cuando el error afecta a una sesión
+  concreta; `[attendance-tick-route]` cubre cualquier error no controlado.
+- En Vercel configura `CRON_SECRET`, `FIREBASE_PROJECT_ID` y la cuenta de
+  servicio (`FIREBASE_SERVICE_ACCOUNT_JSON` o `FIREBASE_CLIENT_EMAIL` +
+  `FIREBASE_PRIVATE_KEY`). El 500 ya no se responde en silencio: los runtime logs
+  muestran la causa real antes de la respuesta.
