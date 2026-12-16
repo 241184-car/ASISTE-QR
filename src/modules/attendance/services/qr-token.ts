@@ -60,7 +60,7 @@ export async function issueQrToken(
   }
 
   const serverNow = new Date()
-  const { presentMinutes, lateMinutes } = await readAttendanceWindowSettings()
+  const { presentMinutes, lateMinutes, qrWindowSeconds } = await readAttendanceWindowSettings()
   const classification = classifyAttendance(
     session.startsAt,
     serverNow,
@@ -85,7 +85,7 @@ export async function issueQrToken(
     secret: getQrTokenSecret(),
     sessionId: session.id,
     now: serverNow,
-    windowSeconds: QR_WINDOW_SECONDS,
+    windowSeconds: qrWindowSeconds ?? QR_WINDOW_SECONDS,
   })
   const { presentUntil, registrationClosesAt } = attendanceWindow(
     session.startsAt,

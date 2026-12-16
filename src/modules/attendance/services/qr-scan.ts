@@ -2,12 +2,31 @@ import 'server-only'
 import { FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { getAdminFirestore } from '@/lib/firebase/admin'
 import { HttpError, requireRoles, type ServerActor } from '@/lib/firebase/server-auth'
-import { mapAttendance, mapClassSession, mapCourse } from '@/modules/academic/services/mappers'
+import {
+  mapAcademicCalendarRecord,
+  mapAttendance,
+  mapClassSession,
+  mapCourse,
+  mapEnrollment,
+  mapLegacyScheduleVersion,
+  mapSchedule,
+  mapScheduleExceptionRecord,
+  mapScheduleVersion,
+} from '@/modules/academic/services/mappers'
+import { prepareOccurrenceInputs } from '@/modules/academic/services/occurrence-input'
+import { isEnrollmentActiveAt } from '@/shared/attendance/enrollment'
+import { isDateKey, resolveOccurrencesForDate } from '@/shared/attendance/occurrences'
 import { classifyAttendance } from '@/shared/attendance/rules'
+import type { ClassSession, Course } from '@/shared/models/academic'
 import { COLLECTIONS } from '@/shared/models/collections'
 import { attendanceDocId, enrollmentDocId } from '@/shared/models/ids'
+import type {
+  AcademicCalendarRecord,
+  ScheduleExceptionRecord,
+  ScheduleVersionRecord,
+} from '@/shared/models/scheduling'
 import type { AppRole } from '@/shared/types/roles'
-import { QR_TOKEN_VERSION, verifyQrToken } from '@/shared/qr/token'
+import { QR_TOKEN_VERSION, QR_WINDOW_SECONDS, verifyQrToken } from '@/shared/qr/token'
 import type { QrScanResponse } from '../attendance-data'
 import { readAttendanceWindowSettings } from './attendance-settings'
 import {
@@ -21,9 +40,167 @@ import { getQrTokenSecret } from './qr-secret'
 const STUDENT: readonly AppRole[] = ['estudiante']
 const RATE_WINDOW_MS = 60_000
 const RATE_MAX_ATTEMPTS = 10
+const MAX_VERSIONS_PER_SCHEDULE = 200
+const MAX_EXCEPTIONS_PER_SCHEDULE = 500
+const MAX_CALENDAR_ENTRIES = 500
 
 function invalidToken(): never {
   throw new HttpError(400, 'invalid-token', 'El código no es válido o ya venció.')
+}
+
+function scheduleConflict(message: string): never {
+  throw new HttpError(409, 'schedule-conflict', message)
+}
+
+/**
+ * Revalida la sesión contra el horario vigente, el calendario y las excepciones
+ * con la hora del servidor. Una sesión cancelada, que ya no está programada o
+ * que dejó de coincidir con el horario vigente se bloquea antes de escribir.
+ *
+ * Las sesiones manuales sin documento de horario (flujo legado) se conservan;
+ * las preparadas automáticamente siempre exigen que su horario exista.
+ */
+async function assertScheduleOccurrence(
+  transaction: FirebaseFirestore.Transaction,
+  input: {
+    session: ClassSession
+    course: Course
+    now: Date
+    presentMinutes: number
+    lateMinutes: number
+  },
+): Promise<void> {
+  const { session, course, now, presentMinutes, lateMinutes } = input
+  if (!isDateKey(session.dateKey)) {
+    scheduleConflict('La sesión tiene una fecha inválida.')
+  }
+  const db = getAdminFirestore()
+  const scheduleRef = db.collection(COLLECTIONS.schedules).doc(session.scheduleId)
+  const versionsQuery = db
+    .collection(COLLECTIONS.scheduleVersions)
+    .where('scheduleId', '==', session.scheduleId)
+    .limit(MAX_VERSIONS_PER_SCHEDULE + 1)
+  const calendarQuery = db
+    .collection(COLLECTIONS.academicCalendar)
+    .where('dateKey', '==', session.dateKey)
+    .limit(MAX_CALENDAR_ENTRIES + 1)
+  const exceptionsQuery = db
+    .collection(COLLECTIONS.scheduleExceptions)
+    .where('scheduleId', '==', session.scheduleId)
+    .limit(MAX_EXCEPTIONS_PER_SCHEDULE + 1)
+
+  const [scheduleSnapshot, versionsSnapshot, calendarSnapshot, exceptionsSnapshot] =
+    await Promise.all([
+      transaction.get(scheduleRef),
+      transaction.get(versionsQuery),
+      transaction.get(calendarQuery),
+      transaction.get(exceptionsQuery),
+    ])
+
+  if (!scheduleSnapshot.exists) {
+    if (session.automaticallyPrepared) {
+      throw new HttpError(
+        409,
+        'session-not-scheduled',
+        'La clase ya no está programada en el horario vigente.',
+      )
+    }
+    return
+  }
+
+  const schedule = mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
+  if (!schedule) scheduleConflict('El horario de la sesión tiene datos inválidos.')
+  if (schedule.courseId !== session.courseId) {
+    throw new HttpError(409, 'session-mismatch', 'La sesión ya no coincide con el horario del curso.')
+  }
+  if (
+    versionsSnapshot.size > MAX_VERSIONS_PER_SCHEDULE ||
+    calendarSnapshot.size > MAX_CALENDAR_ENTRIES ||
+    exceptionsSnapshot.size > MAX_EXCEPTIONS_PER_SCHEDULE
+  ) {
+    scheduleConflict('Hay demasiados datos académicos para validar la sesión con seguridad.')
+  }
+
+  const versions: ScheduleVersionRecord[] = versionsSnapshot.docs.map((document) => {
+    const version = mapScheduleVersion(document.id, document.data())
+    if (
+      !version ||
+      version.scheduleId !== schedule.id ||
+      version.courseId !== course.id ||
+      version.teacherUid !== course.teacherUid
+    ) {
+      scheduleConflict('Hay una versión de horario persistida con datos inválidos.')
+    }
+    return version
+  })
+  if (!versions.some((version) => version.version === 1)) {
+    const legacy = mapLegacyScheduleVersion(
+      schedule.id,
+      scheduleSnapshot.data(),
+      course.teacherUid,
+    )
+    if (!legacy) scheduleConflict('El horario legado no puede convertirse en una versión válida.')
+    versions.push(legacy)
+  }
+
+  const calendar: AcademicCalendarRecord[] = calendarSnapshot.docs.map((document) => {
+    const entry = mapAcademicCalendarRecord(document.id, document.data())
+    if (!entry) scheduleConflict('Hay una entrada de calendario persistida con datos inválidos.')
+    return entry
+  })
+  const exceptions: ScheduleExceptionRecord[] = exceptionsSnapshot.docs.map((document) => {
+    const exception = mapScheduleExceptionRecord(document.id, document.data())
+    if (!exception || exception.scheduleId !== schedule.id) {
+      scheduleConflict('Hay una excepción persistida con datos inválidos.')
+    }
+    return exception
+  })
+
+  const prepared = prepareOccurrenceInputs({ versions, calendar, exceptions })
+  if (!prepared.ok) {
+    scheduleConflict('Los datos de horario, calendario o excepciones contienen conflictos.')
+  }
+
+  const day = resolveOccurrencesForDate({
+    dateKey: session.dateKey,
+    versions: prepared.versions,
+    calendar: prepared.calendar,
+    exceptions: prepared.exceptions,
+    settings: { presentMinutes, lateMinutes },
+    now,
+    courseIds: [course.id],
+    teacherUid: session.teacherUid,
+    scheduleIds: [schedule.id],
+  })
+  if (day.conflicts.some((item) => item.sessionKey === session.id)) {
+    scheduleConflict('La sesión tiene un conflicto de programación vigente.')
+  }
+
+  const occurrence = day.occurrences.find((item) => item.sessionKey === session.id)
+  if (!occurrence || occurrence.status === 'cancelada') {
+    const reason = occurrence?.cancellationReason?.trim()
+    throw new HttpError(
+      409,
+      'session-cancelled',
+      reason
+        ? `La clase fue cancelada: ${reason}.`
+        : 'La clase fue cancelada o ya no está programada.',
+    )
+  }
+  if (occurrence.courseId !== session.courseId || occurrence.teacherUid !== session.teacherUid) {
+    throw new HttpError(409, 'session-mismatch', 'La sesión ya no coincide con el horario vigente.')
+  }
+  if (
+    session.automaticallyPrepared &&
+    (occurrence.startsAt.getTime() !== session.startsAt.getTime() ||
+      occurrence.endsAt.getTime() !== session.closesAt.getTime())
+  ) {
+    throw new HttpError(
+      409,
+      'session-mismatch',
+      'El horario vigente cambió; la sesión ya no coincide con la clase programada.',
+    )
+  }
 }
 
 /**
@@ -97,10 +274,12 @@ export async function scanQrAttendance(
 
   await consumeRateLimit(actor.uid, serverNow)
 
+  const { presentMinutes, lateMinutes, qrWindowSeconds } = await readAttendanceWindowSettings()
   const verification = verifyQrToken({
     secret: getQrTokenSecret(),
     token,
     now: serverNow,
+    windowSeconds: qrWindowSeconds ?? QR_WINDOW_SECONDS,
   })
   if (!verification.ok) {
     if (verification.reason === 'invalid-secret') {
@@ -114,7 +293,6 @@ export async function scanQrAttendance(
   const sessionId = verification.sessionId
   const slot = verification.slot
 
-  const { presentMinutes, lateMinutes } = await readAttendanceWindowSettings()
   const db = getAdminFirestore()
 
   return db.runTransaction(async (transaction) => {
@@ -146,13 +324,58 @@ export async function scanQrAttendance(
       throw new HttpError(409, 'course-closed', 'El curso está cerrado.')
     }
 
+    // Revalida contra el horario vigente, calendario y excepciones con la hora
+    // del servidor: una clase cancelada o que ya no aplica no admite escaneos.
+    await assertScheduleOccurrence(transaction, {
+      session,
+      course,
+      now: serverNow,
+      presentMinutes,
+      lateMinutes,
+    })
+
+    const [userSnap, studentSnap] = await Promise.all([
+      transaction.get(db.collection(COLLECTIONS.users).doc(actor.uid)),
+      transaction.get(db.collection(COLLECTIONS.students).doc(actor.uid)),
+    ])
+    if (
+      !userSnap.exists ||
+      userSnap.get('status') !== 'activo' ||
+      !studentSnap.exists ||
+      studentSnap.get('status') !== 'activo'
+    ) {
+      throw new HttpError(
+        403,
+        'account-suspended',
+        'Tu cuenta o perfil de estudiante está suspendido o inactivo.',
+      )
+    }
+
     const enrollmentSnap = await transaction.get(
       db
         .collection(COLLECTIONS.enrollments)
         .doc(enrollmentDocId(session.courseId, actor.uid)),
     )
-    if (!enrollmentSnap.exists || enrollmentSnap.get('status') !== 'activo') {
+    if (!enrollmentSnap.exists) {
       throw new HttpError(403, 'not-enrolled', 'No estás matriculado en este curso.')
+    }
+    const enrollment = mapEnrollment(enrollmentSnap.id, enrollmentSnap.data())
+    if (
+      !enrollment ||
+      enrollment.courseId !== session.courseId ||
+      enrollment.studentId !== actor.uid
+    ) {
+      throw new HttpError(409, 'conflict', 'La matrícula del curso tiene datos inválidos.')
+    }
+    if (
+      enrollment.status !== 'activo' ||
+      !isEnrollmentActiveAt(enrollment, serverNow)
+    ) {
+      throw new HttpError(
+        403,
+        'not-enrolled',
+        'No estás matriculado en este curso o tu matrícula ya no está vigente.',
+      )
     }
 
     const attendanceId = attendanceDocId(session.id, actor.uid)
@@ -179,6 +402,16 @@ export async function scanQrAttendance(
         message: 'Tu asistencia ya estaba registrada.',
         locationStatus: location.status,
       }
+    }
+
+    if (
+      !Number.isFinite(session.closesAt.getTime()) ||
+      serverNow.getTime() < session.startsAt.getTime()
+    ) {
+      throw new HttpError(409, 'not-started', 'La clase aún no inicia.')
+    }
+    if (serverNow.getTime() >= session.closesAt.getTime()) {
+      throw new HttpError(409, 'window-closed', 'El bloque de clase ya cerró.')
     }
 
     const classification = classifyAttendance(

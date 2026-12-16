@@ -7,6 +7,7 @@ import { ATTENDANCE_SETTINGS_DOC, SETTINGS_COLLECTION } from '@/shared/models/co
 export type AttendanceWindowSettings = {
   presentMinutes: number
   lateMinutes: number
+  qrWindowSeconds: number
 }
 
 /** Lee la configuración de asistencia con respaldo en los valores canónicos. */
@@ -19,5 +20,6 @@ export async function readAttendanceWindowSettings(): Promise<AttendanceWindowSe
   return {
     presentMinutes: settings?.presentMinutes ?? ATTENDANCE_DEFAULTS.presentMinutes,
     lateMinutes: settings?.lateMinutes ?? ATTENDANCE_DEFAULTS.lateMinutes,
+    qrWindowSeconds: settings?.qrWindowSeconds ?? ATTENDANCE_DEFAULTS.qrLifetimeSeconds,
   }
 }
