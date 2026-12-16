@@ -705,3 +705,70 @@ test('el perfil administrativo prevalece sobre un claim obsoleto', async () => {
   assert.equal(panel.body.profile.uid, uid)
   assert.equal((await auth.getUser(uid)).customClaims?.role, 'estudiante')
 })
+
+test('crea el perfil académico automáticamente al registrarse', async () => {
+  const uid = 'registro-perfil-' + suffix
+  const email = uid + '@asiste.test'
+  await auth.createUser({ uid, email, password, emailVerified: false })
+  await db.collection('users').doc(uid).set({
+    uid,
+    email,
+    fullName: 'Estudiante Nuevo',
+    role: 'estudiante',
+    status: 'activo',
+    emailVerified: false,
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now(),
+  })
+  const token = await signInEmulator(email)
+  const sendProfile = (body) =>
+    fetch(base + '/api/student/profile', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+  const first = await sendProfile({ code: ' 241184 ', program: 'Ingeniería   de Sistemas' })
+  assert.equal(first.status, 201)
+  assert.match(first.headers.get('cache-control'), /no-store/)
+  assert.deepEqual(await first.json(), { ok: true, id: uid, created: true })
+
+  const saved = await db.collection('students').doc(uid).get()
+  assert.equal(saved.exists, true)
+  assert.equal(saved.get('uid'), uid)
+  assert.equal(saved.get('code'), '241184')
+  assert.equal(saved.get('program'), 'Ingeniería de Sistemas')
+  assert.equal(saved.get('fullName'), 'Estudiante Nuevo')
+  assert.equal(saved.get('email'), email)
+  assert.equal(saved.get('status'), 'activo')
+
+  const repeated = await sendProfile({ code: '241184', program: 'Ingeniería de Sistemas' })
+  assert.equal(repeated.status, 200)
+  assert.deepEqual(await repeated.json(), { ok: true, id: uid, created: false })
+
+  const changed = await sendProfile({ code: 'OTRO', program: 'Ingeniería de Sistemas' })
+  assert.equal(changed.status, 409)
+  assert.equal(
+    (await changed.json()).message,
+    'El perfil académico ya existe; un administrador debe actualizarlo.',
+  )
+
+  assert.equal((await sendProfile({ code: '', program: 'Sistemas' })).status, 400)
+
+  const anonymous = await fetch(base + '/api/student/profile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: '1', program: 'Sistemas' }),
+  })
+  assert.equal(anonymous.status, 401)
+
+  const foreignRole = await fetch(base + '/api/student/profile', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + admin.token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ code: '1', program: 'Sistemas' }),
+  })
+  assert.equal(foreignRole.status, 403)
+})

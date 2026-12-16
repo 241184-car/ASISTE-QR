@@ -56,7 +56,12 @@ Mientras Authentication no se active en la consola, cualquier inicio de sesión 
 
 ## Autenticación (Fase 1)
 
-- Registro público: crea la cuenta en Auth y el documento `users/{uid}` con rol `estudiante`.
+- Registro público: el formulario pide nombre, correo, **código institucional** y
+  **programa/carrera**; crea la cuenta en Auth y el documento `users/{uid}` con rol
+  `estudiante`, y luego `POST /api/student/profile` (con el ID token recién emitido)
+  crea el perfil académico `students/{uid}` con Admin SDK. Así el estudiante aparece
+  de inmediato en Administración → Estudiantes sin que el administrador lo cargue a
+  mano; el alta es idempotente y solo puede crear el perfil propio.
 - El formulario no puede asignar privilegios: la regla de Firestore rechaza cualquier otro rol.
 - Inicio y cierre de sesión, recuperación de contraseña y verificación de correo usan el SDK web.
 - `RouteGuard` exige correo verificado, perfil válido y rol autorizado.

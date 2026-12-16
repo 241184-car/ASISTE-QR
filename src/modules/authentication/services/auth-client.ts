@@ -39,6 +39,8 @@ export function validateStudentRegistration(input: {
   email: string
   password: string
   confirmation: string
+  code: string
+  program: string
 }): string | null {
   const fullName = input.fullName.trim().replace(/\s+/g, ' ')
   if (fullName.length < 2 || fullName.length > 120) {
@@ -46,6 +48,14 @@ export function validateStudentRegistration(input: {
   }
   if (!EMAIL_PATTERN.test(input.email.trim())) {
     return 'El correo no tiene un formato válido.'
+  }
+  const code = input.code.trim()
+  if (code.length === 0 || code.length > 40) {
+    return 'Ingresa tu código institucional (entre 1 y 40 caracteres).'
+  }
+  const program = input.program.trim()
+  if (program.length < 2 || program.length > 120) {
+    return 'Escribe tu programa o carrera (entre 2 y 120 caracteres).'
   }
   if (input.password.length < 8 || input.password.length > 128) {
     return 'La contraseña debe tener entre 8 y 128 caracteres.'
@@ -85,12 +95,16 @@ export async function registerStudent(input: {
   fullName: string
   email: string
   password: string
+  code: string
+  program: string
 }): Promise<AuthResult> {
   const client = getFirebaseClient()
   if (!client) return { ok: false, error: NOT_CONFIGURED }
 
   const fullName = input.fullName.trim().replace(/\s+/g, ' ')
   const email = input.email.trim().toLowerCase()
+  const code = input.code.trim()
+  const program = input.program.trim().replace(/\s+/g, ' ')
 
   try {
     const credential = await createUserWithEmailAndPassword(client.auth, email, input.password)
@@ -113,6 +127,29 @@ export async function registerStudent(input: {
         ok: false,
         error:
           'La cuenta se creó pero no se pudo guardar el perfil. Contacta al administrador antes de volver a registrarte.',
+      }
+    }
+
+    // El perfil académico `students/{uid}` lo crea el servidor con Admin SDK
+    // (las Security Rules no permiten escrituras de cliente en esa colección).
+    const profileResponse = await fetch('/api/student/profile', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${await credential.user.getIdToken()}`,
+      },
+      body: JSON.stringify({ code, program }),
+      cache: 'no-store',
+    }).catch(() => null)
+    if (!profileResponse?.ok) {
+      const body = (await profileResponse?.json().catch(() => null)) as { message?: unknown } | null
+      await signOut(client.auth).catch(() => undefined)
+      return {
+        ok: false,
+        error:
+          typeof body?.message === 'string'
+            ? body.message
+            : 'La cuenta se creó pero no se pudo guardar el perfil académico. Contacta al administrador.',
       }
     }
 

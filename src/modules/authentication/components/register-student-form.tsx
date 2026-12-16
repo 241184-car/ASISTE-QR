@@ -21,6 +21,8 @@ export default function RegisterStudentForm() {
     const input = {
       fullName: String(data.get('fullName') ?? ''),
       email: String(data.get('email') ?? ''),
+      code: String(data.get('code') ?? ''),
+      program: String(data.get('program') ?? ''),
       password: String(data.get('password') ?? ''),
       confirmation: String(data.get('confirmation') ?? ''),
     }
@@ -53,8 +55,8 @@ export default function RegisterStudentForm() {
       <section className="w-full max-w-md rounded-3xl border border-slate-100 bg-white p-6 shadow-sm sm:p-8">
         <h1 className="text-3xl font-extrabold text-[#102A43]">Regístrate en ASISTE QR</h1>
         <p className="mt-3 text-sm leading-6 text-slate-600">
-          Crea tu cuenta de estudiante. Para marcar asistencia, coordina tu matrícula con un
-          administrador.
+          Crea tu cuenta de estudiante con tu código institucional y carrera. Un administrador te
+          matriculará en tus cursos para que puedas marcar asistencia.
         </p>
         {message ? (
           <p role="status" className="mt-6 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
@@ -82,6 +84,27 @@ export default function RegisterStudentForm() {
                   autoComplete="email"
                   maxLength={254}
                   required
+                  className={inputClass}
+                />
+              </label>
+              <label className="block text-sm font-semibold text-[#102A43]">
+                Código institucional
+                <input
+                  name="code"
+                  maxLength={40}
+                  required
+                  placeholder="Ej. 241184"
+                  className={inputClass}
+                />
+              </label>
+              <label className="block text-sm font-semibold text-[#102A43]">
+                Programa o carrera
+                <input
+                  name="program"
+                  minLength={2}
+                  maxLength={120}
+                  required
+                  placeholder="Ej. Ingeniería de Sistemas"
                   className={inputClass}
                 />
               </label>
