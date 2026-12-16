@@ -642,3 +642,66 @@ test('el administrador y el docente no acceden al panel del estudiante', async (
   assert.equal((await call(admin)).status, 403)
   assert.equal((await call(teacher)).status, 403)
 })
+
+async function signInEmulator(email) {
+  const response = await fetch(
+    'http://' +
+      authHost +
+      '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    },
+  )
+  assert.equal(response.status, 200)
+  return (await response.json()).idToken
+}
+
+test('reconcilia el custom claim de una cuenta registrada sin claim', async () => {
+  const uid = 'autoregistro-' + suffix
+  const email = uid + '@asiste.test'
+  await auth.createUser({ uid, email, password, emailVerified: true })
+  await db.collection('users').doc(uid).set({
+    uid,
+    email,
+    fullName: 'Estudiante Autoregistrado',
+    role: 'estudiante',
+    status: 'activo',
+    legacyId: null,
+    emailVerified: true,
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now(),
+  })
+  assert.equal((await auth.getUser(uid)).customClaims?.role, undefined)
+
+  const account = { uid, token: await signInEmulator(email) }
+  const panel = await call(account)
+  assert.equal(panel.status, 200)
+  assert.equal(panel.body.profile.uid, uid)
+  assert.equal(panel.body.profile.hasAcademicProfile, false)
+  assert.equal((await auth.getUser(uid)).customClaims?.role, 'estudiante')
+})
+
+test('el perfil administrativo prevalece sobre un claim obsoleto', async () => {
+  const uid = 'claim-obsoleto-' + suffix
+  const email = uid + '@asiste.test'
+  await auth.createUser({ uid, email, password, emailVerified: true })
+  await auth.setCustomUserClaims(uid, { role: 'docente' })
+  await db.collection('users').doc(uid).set({
+    uid,
+    email,
+    fullName: 'Cuenta Reclasificada',
+    role: 'estudiante',
+    status: 'activo',
+    legacyId: null,
+    emailVerified: true,
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now(),
+  })
+
+  const panel = await call({ uid, token: await signInEmulator(email) })
+  assert.equal(panel.status, 200)
+  assert.equal(panel.body.profile.uid, uid)
+  assert.equal((await auth.getUser(uid)).customClaims?.role, 'estudiante')
+})

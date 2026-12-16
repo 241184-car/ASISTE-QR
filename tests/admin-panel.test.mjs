@@ -215,3 +215,15 @@ test('guarda avisos y ajustes con validación del servidor', async () => {
   const result = await call(admin, 'resource=settings')
   assert.equal(result.body.settings.presentMinutes, 12)
 })
+
+test('reconcilia el rol cuando el perfil administrativo cambia en Firestore', async () => {
+  const promoted = await seedAccount('estudiante', 'ascendido')
+  assert.equal((await call(promoted, 'resource=users')).status, 403)
+
+  await db.collection('users').doc(promoted.uid).set({ role: 'administrador' }, { merge: true })
+
+  const panel = await call(promoted, 'resource=users')
+  assert.equal(panel.status, 200)
+  assert.ok(panel.body.rows.some((row) => row.id === promoted.uid))
+  assert.equal((await auth.getUser(promoted.uid)).customClaims?.role, 'administrador')
+})

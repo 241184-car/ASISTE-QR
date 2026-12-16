@@ -6,6 +6,14 @@ import { FirebaseError } from 'firebase/app'
  */
 export function translateAuthError(error: unknown): string {
   if (error instanceof FirebaseError) {
+    // El SDK deriva el código del mensaje del servidor: la API key inválida
+    // llega como `auth/api-key-not-valid.-please-pass-a-valid-api-key.`.
+    if (error.code === 'auth/invalid-api-key' || error.code.startsWith('auth/api-key-not-valid')) {
+      return 'La configuración de Firebase del sitio no es válida. Contacta al administrador.'
+    }
+    if (error.code.startsWith('auth/requests-from-referer')) {
+      return 'Este dominio no está autorizado en Firebase.'
+    }
     switch (error.code) {
       case 'auth/invalid-email':
         return 'El correo no tiene un formato válido.'
@@ -33,6 +41,7 @@ export function translateAuthError(error: unknown): string {
         return 'El acceso con correo y contraseña no está habilitado.'
       case 'auth/configuration-not-found':
         return 'La autenticación aún no está habilitada en Firebase. Un administrador debe activarla en la consola.'
+      case 'auth/app-not-authorized':
       case 'auth/unauthorized-domain':
         return 'Este dominio no está autorizado en Firebase.'
       default:

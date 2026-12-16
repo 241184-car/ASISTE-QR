@@ -77,8 +77,13 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
   errores de inicialización se registran con `[firebase-admin]` antes de fallar.
 - Los errores del servidor se registran con mensaje, stack y causa mediante
   `src/lib/observability.ts`; nunca se responde un 500 silencioso.
-- `src/lib/firebase/server-auth.ts` verifica el ID token y toma el rol del custom
-  claim `role`; nunca de datos enviados por el cliente.
+- `src/lib/firebase/server-auth.ts` verifica el ID token, toma el rol del custom
+  claim `role` y lo reconcilia con `users/{uid}.role` cuando el claim falta o
+  quedó obsoleto; nunca confía en datos enviados por el cliente.
+- Para habilitar un administrador en producción basta con editar en Firestore
+  Console el campo `role` de su documento `users/{uid}` a `administrador` (con
+  `status: "activo"` y correo verificado). La siguiente petición sincroniza el
+  custom claim automáticamente; no hace falta ejecutar scripts con Admin SDK.
 - `src/modules/academic/services/admin-commands.ts` concentra las mutaciones
   privilegiadas con transacciones y verificación explícita de rol y ámbito.
 - `firestore.rules` cubre las colecciones: lectura acotada por rol y

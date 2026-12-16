@@ -211,6 +211,27 @@ export async function refreshVerification(): Promise<boolean> {
   }
 }
 
+/**
+ * Pide al servidor que reconcilie el custom claim del rol con el perfil y, si
+ * cambió, fuerza un token nuevo para que Firestore Security Rules lo vean.
+ */
+async function syncSessionRole(user: User): Promise<void> {
+  try {
+    const current = await user.getIdTokenResult()
+    const response = await fetch('/api/session', {
+      headers: { Authorization: `Bearer ${await user.getIdToken()}` },
+      cache: 'no-store',
+    })
+    if (!response.ok) return
+    const body = (await response.json()) as { role?: unknown }
+    if ((body.role ?? null) !== (current.claims.role ?? null)) {
+      await user.getIdToken(true)
+    }
+  } catch {
+    // Un fallo de red no bloquea la sesión: los paneles reconcilian al reintentar.
+  }
+}
+
 export function subscribeToAuth(
   onChange: (state: { user: User | null; profile: AppProfile | null }) => void,
 ): () => void {
@@ -226,6 +247,10 @@ export function subscribeToAuth(
       return
     }
 
-    void loadProfile(user.uid).then((profile) => onChange({ user, profile }))
+    void (async () => {
+      await syncSessionRole(user)
+      const profile = await loadProfile(user.uid)
+      onChange({ user, profile })
+    })()
   })
 }

@@ -28,11 +28,17 @@ reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 
 ## Autorización
 
-- El rol efectivo proviene **solo** del custom claim `role` del token
-  (`request.auth.token.role`). El campo `users.role` es informativo y no concede
-  permisos por sí mismo.
-- Los claims se asignan únicamente desde el servidor con
-  `adminSetUserRole()` (`firebase-admin`), que además revoca los refresh tokens.
+- El rol efectivo proviene del custom claim `role` del token
+  (`request.auth.token.role`), que es lo que leen las Security Rules. Al
+  verificar cada petición, `src/lib/firebase/server-auth.ts` reconcilia el
+  claim con `users/{uid}.role` (documento que solo el administrador o el
+  servidor pueden modificar): si faltaba —caso del registro público— o quedó
+  obsoleto, lo actualiza con `setCustomUserClaims` y aplica el rol del perfil.
+- El registro público crea `users/{uid}` como `estudiante` sin poder fijar
+  claims; tras iniciar sesión, el cliente consulta `/api/session` y refresca el
+  token si el claim cambió, para que las reglas de Firestore lo vean.
+- Los cambios de rol de administrador siguen escribiendo primero el perfil y
+  luego los claims (`assignUserRole`) y revocan los refresh tokens.
 - Todas las escrituras de catálogo, matrículas, sesiones y asistencias están
   denegadas al cliente (`allow write: if false`) y se ejecutan en Route Handlers
   con Admin SDK.

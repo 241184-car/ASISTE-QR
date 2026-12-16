@@ -1,7 +1,9 @@
 import 'server-only'
 import type { DecodedIdToken } from 'firebase-admin/auth'
 import { isAppRole, type AppRole } from '@/shared/types/roles'
-import { getAdminAuth } from './admin'
+import { logServerError } from '@/lib/observability'
+import { COLLECTIONS } from '@/shared/models/collections'
+import { getAdminAuth, getAdminFirestore } from './admin'
 
 export class HttpError extends Error {
   readonly status: number
@@ -16,8 +18,9 @@ export class HttpError extends Error {
 }
 
 /**
- * Identidad ya verificada en el servidor. El rol proviene EXCLUSIVAMENTE del
- * custom claim del token, nunca del cuerpo de la petición.
+ * Identidad ya verificada en el servidor. El rol se lee del custom claim del
+ * token; si falta o difiere del perfil administrativo `users/{uid}`, el
+ * servidor reconcilia el claim y aplica el rol vigente del perfil.
  */
 export type ServerActor = {
   uid: string
@@ -25,6 +28,40 @@ export type ServerActor = {
   emailVerified: boolean
   role: AppRole | null
   token: DecodedIdToken
+}
+
+/**
+ * El registro público crea `users/{uid}` como estudiante sin poder fijar
+ * custom claims, y los cambios de rol del administrador escriben primero el
+ * perfil. Reconciliar evita exigir un paso manual con Admin SDK: el documento
+ * (solo modificable por el administrador o el servidor) es la fuente del rol
+ * y el claim se mantiene alineado para Firestore Security Rules.
+ */
+async function reconcileRoleClaim(
+  uid: string,
+  claimedRole: AppRole | null,
+): Promise<AppRole | null> {
+  let profileRole: AppRole | null = null
+  try {
+    const snapshot = await getAdminFirestore().collection(COLLECTIONS.users).doc(uid).get()
+    const stored = snapshot.exists ? snapshot.get('role') : null
+    profileRole = isAppRole(stored) ? stored : null
+  } catch (error) {
+    logServerError('server-auth', error, { uid })
+  }
+
+  if (!profileRole || profileRole === claimedRole) return claimedRole
+
+  try {
+    await getAdminAuth().setCustomUserClaims(uid, { role: profileRole })
+    console.info('[server-auth] custom claim sincronizado con el perfil', {
+      uid,
+      role: profileRole,
+    })
+  } catch (error) {
+    logServerError('server-auth', error, { uid, action: 'set-custom-claims' })
+  }
+  return profileRole
 }
 
 function readBearerToken(request: Request): string | null {
@@ -49,11 +86,14 @@ export async function verifyRequestActor(
     throw new HttpError(401, 'invalid-token', 'La sesión no es válida o expiró.')
   }
 
+  const claimedRole = isAppRole(decoded.role) ? decoded.role : null
+  const role = await reconcileRoleClaim(decoded.uid, claimedRole)
+
   return {
     uid: decoded.uid,
     email: decoded.email ?? null,
     emailVerified: decoded.email_verified === true,
-    role: isAppRole(decoded.role) ? decoded.role : null,
+    role,
     token: decoded,
   }
 }
