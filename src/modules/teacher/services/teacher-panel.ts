@@ -12,6 +12,7 @@ import {
   advanceAutomaticallyPreparedSession,
   prepareTeacherSessions,
 } from '@/modules/academic/services/session-preparation'
+import { readOccurrencesForDate } from '@/modules/academic/services/occurrence-queries'
 import {
   mapAttendance,
   mapAttendanceSettings,
@@ -27,7 +28,8 @@ import {
   SETTINGS_COLLECTION,
 } from '@/shared/models/collections'
 import { assertIdPart, sessionDocId } from '@/shared/models/ids'
-import { limaDateParts, limaDateTime } from '@/shared/attendance/rules'
+import { attendanceWindow, limaDateParts, limaDateTime } from '@/shared/attendance/rules'
+import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
 import type {
   AttendanceRecord,
   ClassSession,
@@ -40,6 +42,7 @@ import type {
   TeacherActionResponse,
   TeacherAttendanceRow,
   TeacherCourseView,
+  TeacherOccurrenceView,
   TeacherPanelSnapshot,
   TeacherScheduleView,
   TeacherSessionDetail,
@@ -198,9 +201,15 @@ function buildSessionView(
   course: Course | undefined,
   enrolled: number,
   records: AttendanceRecord[],
+  settings?: { presentMinutes: number; lateMinutes: number },
 ): TeacherSessionView {
   const counts = countRecords(records)
   const recorded = records.length
+  const { registrationClosesAt } = attendanceWindow(
+    session.startsAt,
+    settings?.presentMinutes ?? ATTENDANCE_DEFAULTS.presentMinutes,
+    settings?.lateMinutes ?? ATTENDANCE_DEFAULTS.lateMinutes,
+  )
   return {
     id: session.id,
     courseId: session.courseId,
@@ -210,6 +219,7 @@ function buildSessionView(
     dateKey: session.dateKey,
     startsAt: session.startsAt.toISOString(),
     closesAt: session.closesAt.toISOString(),
+    registrationClosesAt: registrationClosesAt.toISOString(),
     status: session.status,
     enrolled,
     present: counts.present,
@@ -269,14 +279,19 @@ export async function readTeacherPanel(actor: ServerActor): Promise<TeacherPanel
   requireRoles(actor, TEACHER)
 
   const db = getAdminFirestore()
-  const [courses, enrollments, sessions, attendance, settingsSnapshot] = await Promise.all([
-    readTeacherCourses(actor),
-    readTeacherEnrollments(actor),
-    readTeacherSessions(actor),
-    readTeacherAttendance(actor),
-    db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).get(),
-  ])
+  const now = new Date()
+  const todayKey = limaDateParts(now).dateKey
+  const [courses, enrollments, sessions, attendance, settingsSnapshot, dayOccurrences] =
+    await Promise.all([
+      readTeacherCourses(actor),
+      readTeacherEnrollments(actor),
+      readTeacherSessions(actor),
+      readTeacherAttendance(actor),
+      db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).get(),
+      readOccurrencesForDate(actor, todayKey, undefined, now),
+    ])
   const schedules = await readTeacherSchedules(courses.map((course) => course.id))
+  const settings = mapAttendanceSettings(settingsSnapshot.data())
 
   const courseMap = new Map(courses.map((course) => [course.id, course]))
   const activeEnrollments = enrollments.filter((enrollment) => enrollment.status === 'activo')
@@ -370,24 +385,51 @@ export async function readTeacherPanel(actor: ServerActor): Promise<TeacherPanel
         a.startTime.localeCompare(b.startTime),
     )
 
+  const occurrenceViews: TeacherOccurrenceView[] = dayOccurrences.occurrences.map(
+    (occurrence) => {
+      const course = courseMap.get(occurrence.courseId)
+      return {
+        sessionKey: occurrence.sessionKey,
+        scheduleId: occurrence.scheduleId,
+        courseId: occurrence.courseId,
+        courseCode: course?.code ?? occurrence.courseId,
+        courseName: course?.name ?? 'Curso',
+        dateKey: occurrence.dateKey,
+        startsAt: occurrence.startsAt.toISOString(),
+        endsAt: occurrence.endsAt.toISOString(),
+        presentUntil: occurrence.presentUntil.toISOString(),
+        registrationClosesAt: occurrence.registrationClosesAt.toISOString(),
+        classroom: occurrence.classroom,
+        status: occurrence.status,
+        source: occurrence.source,
+        cancellationReason: occurrence.cancellationReason ?? null,
+      }
+    },
+  )
+
   const sessionViews: TeacherSessionView[] = sessions.map((session) =>
     buildSessionView(
       session,
       courseMap.get(session.courseId),
       enrolledByCourse.get(session.courseId) ?? 0,
       recordsBySession.get(session.id) ?? [],
+      settings
+        ? {
+            presentMinutes: settings.presentMinutes,
+            lateMinutes: settings.lateMinutes,
+          }
+        : undefined,
     ),
   )
 
-  const settings = mapAttendanceSettings(settingsSnapshot.data())
-  const todayKey = limaDateParts(new Date()).dateKey
-
   return {
     todayKey,
+    now: now.toISOString(),
     stats: computeStats(courses, enrollments, sessions, attendance, todayKey),
     courses: courseViews,
     students,
     schedules: scheduleViews,
+    occurrences: occurrenceViews,
     sessions: sessionViews,
     settings: settings
       ? {
@@ -429,11 +471,14 @@ export async function readTeacherSessionDetail(
   const session = await requireOwnedSession(actor, id)
   const db = getAdminFirestore()
 
-  const [courseSnapshot, attendanceSnapshot, enrollmentSnapshot] = await Promise.all([
-    db.collection(COLLECTIONS.courses).doc(session.courseId).get(),
-    db.collection(COLLECTIONS.attendance).where('sessionId', '==', id).orderBy('markedAt').get(),
-    db.collection(COLLECTIONS.enrollments).where('courseId', '==', session.courseId).get(),
-  ])
+  const [courseSnapshot, attendanceSnapshot, enrollmentSnapshot, settingsSnapshot] =
+    await Promise.all([
+      db.collection(COLLECTIONS.courses).doc(session.courseId).get(),
+      db.collection(COLLECTIONS.attendance).where('sessionId', '==', id).orderBy('markedAt').get(),
+      db.collection(COLLECTIONS.enrollments).where('courseId', '==', session.courseId).get(),
+      db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).get(),
+    ])
+  const settings = mapAttendanceSettings(settingsSnapshot.data())
 
   const course = courseSnapshot.exists ? mapCourse(courseSnapshot.id, courseSnapshot.data()) : null
   const records = attendanceSnapshot.docs.flatMap((document) => {
@@ -464,7 +509,15 @@ export async function readTeacherSessionDetail(
     .sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'))
 
   return {
-    session: buildSessionView(session, course ?? undefined, enrollments.length, records),
+    session: buildSessionView(
+      session,
+      course ?? undefined,
+      enrollments.length,
+      records,
+      settings
+        ? { presentMinutes: settings.presentMinutes, lateMinutes: settings.lateMinutes }
+        : undefined,
+    ),
     rows,
   }
 }
@@ -530,7 +583,7 @@ async function openTeacherSession(
   const result = await openSession(actor, { scheduleId, dateKey, startsAt, closesAt })
   return {
     message: result.created
-      ? 'Sesión abierta. Ya puedes mostrar el código QR cuando la Fase 4 lo habilite.'
+      ? 'Sesión abierta. Ya puedes proyectar el código QR.'
       : `La sesión ya existía con estado ${result.status}.`,
     sessionId: result.id,
   }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   CalendarDays,
@@ -17,7 +17,7 @@ import {
 import { useAuth } from '@/modules/authentication/components/auth-provider'
 import { signOutApp } from '@/modules/authentication/services/auth-client'
 import type { TeacherPanelSnapshot, TeacherSection } from '../teacher-data'
-import { fetchTeacherPanel, type TokenProvider } from '../services/teacher-client'
+import { fetchTeacherPanel, runTeacherAction, type TokenProvider } from '../services/teacher-client'
 import { initials } from '../format'
 import TeacherDashboard from './teacher-dashboard'
 import { CoursesSection, SchedulesSection, StudentsSection } from './teacher-academics'
@@ -71,10 +71,12 @@ const sections: {
   {
     id: 'qr',
     title: 'Código QR',
-    subtitle: 'Preparación del registro dinámico de la Fase 4.',
+    subtitle: 'Proyección del código QR y asistencias en vivo.',
     icon: QrCode,
   },
 ]
+
+const AUTO_REFRESH_MS = 45_000
 
 export default function TeacherPanel({ token }: { token: TokenProvider }) {
   const { profile } = useAuth()
@@ -85,19 +87,36 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [qrSessionId, setQrSessionId] = useState<string | undefined>()
+  const loadRef = useRef<Promise<void> | null>(null)
 
   const load = useCallback(
-    async (mode: 'initial' | 'refresh' = 'refresh') => {
-      if (mode === 'initial') setLoading(true)
-      else setRefreshing(true)
-      setError('')
+    async (mode: 'initial' | 'refresh' | 'auto' = 'refresh') => {
+      if (loadRef.current) {
+        if (mode === 'auto') return
+        await loadRef.current.catch(() => undefined)
+      }
+      const task = (async () => {
+        if (mode === 'initial') setLoading(true)
+        else if (mode === 'refresh') setRefreshing(true)
+        if (mode !== 'auto') setError('')
+        try {
+          const next = await fetchTeacherPanel(token)
+          setSnapshot(next)
+          setError('')
+        } catch (reason) {
+          setError(
+            reason instanceof Error ? reason.message : 'No se pudo cargar el panel docente.',
+          )
+        } finally {
+          setLoading(false)
+          setRefreshing(false)
+        }
+      })()
+      loadRef.current = task
       try {
-        setSnapshot(await fetchTeacherPanel(token))
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'No se pudo cargar el panel docente.')
+        await task
       } finally {
-        setLoading(false)
-        setRefreshing(false)
+        if (loadRef.current === task) loadRef.current = null
       }
     },
     [token],
@@ -105,6 +124,22 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
 
   useEffect(() => {
     void load('initial')
+  }, [load])
+
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void load('auto')
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load('auto')
+    }, AUTO_REFRESH_MS)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    window.addEventListener('focus', refreshWhenVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      window.removeEventListener('focus', refreshWhenVisible)
+    }
   }, [load])
 
   function navigate(next: TeacherSection) {
@@ -116,6 +151,22 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
   function showQr(sessionId: string) {
     setQrSessionId(sessionId)
     navigate('qr')
+  }
+
+  async function openAndShowQr(scheduleId: string, dateKey: string) {
+    try {
+      const result = await runTeacherAction(token, {
+        action: 'open-session',
+        scheduleId,
+        dateKey,
+      })
+      await load('refresh')
+      if (result.sessionId) showQr(result.sessionId)
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : 'No se pudo abrir la sesión de la clase.',
+      )
+    }
   }
 
   const meta = sections.find((item) => item.id === section) ?? sections[0]
@@ -233,7 +284,7 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
                 disabled={refreshing}
                 className="grid size-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-60"
                 aria-label="Actualizar datos"
-                title="Actualizar datos"
+                title={`Actualizar datos (automático cada ${AUTO_REFRESH_MS / 1000} s)`}
               >
                 <RefreshCw className={'size-4 ' + (refreshing ? 'animate-spin' : '')} />
               </button>
@@ -275,7 +326,12 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
                 />
               )}
               {section === 'resumen' && (
-                <TeacherDashboard snapshot={snapshot} onNavigate={navigate} onShowQr={showQr} />
+                <TeacherDashboard
+                  snapshot={snapshot}
+                  onNavigate={navigate}
+                  onShowQr={showQr}
+                  onOpenAndShowQr={openAndShowQr}
+                />
               )}
               {section === 'cursos' && <CoursesSection snapshot={snapshot} />}
               {section === 'estudiantes' && <StudentsSection snapshot={snapshot} />}

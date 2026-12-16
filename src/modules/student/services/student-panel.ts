@@ -318,21 +318,23 @@ function availabilityOf(
   const presentMinutes = settings?.presentMinutes ?? ATTENDANCE_DEFAULTS.presentMinutes
   const lateMinutes = settings?.lateMinutes ?? ATTENDANCE_DEFAULTS.lateMinutes
   const window = attendanceWindow(session.startsAt, presentMinutes, lateMinutes)
+  const registrationMs = window.registrationClosesAt.getTime()
+  const blockCloseMs = session.closesAt.getTime()
+  const effectiveCloseMs = Number.isFinite(blockCloseMs)
+    ? Math.min(registrationMs, blockCloseMs)
+    : registrationMs
 
   let availability: StudentQrAvailability
   if (now.getTime() < session.startsAt.getTime()) availability = 'proximo'
+  else if (now.getTime() >= effectiveCloseMs) availability = 'cerrado'
   else if (now.getTime() < window.presentUntil.getTime()) availability = 'presente'
-  else if (now.getTime() < window.registrationClosesAt.getTime()) availability = 'tardanza'
-  else availability = 'cerrado'
+  else availability = 'tardanza'
 
   return {
     availability,
     presentUntil: window.presentUntil,
     registrationClosesAt: window.registrationClosesAt,
-    secondsRemaining: Math.max(
-      0,
-      Math.floor((window.registrationClosesAt.getTime() - now.getTime()) / 1000),
-    ),
+    secondsRemaining: Math.max(0, Math.floor((effectiveCloseMs - now.getTime()) / 1000)),
   }
 }
 

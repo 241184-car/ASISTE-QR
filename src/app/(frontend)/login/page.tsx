@@ -24,7 +24,7 @@ export default function LoginPage() {
         </div>
         <div className="relative grid grid-cols-3 gap-4">
           {[
-            ['30 s', 'Renovación QR'],
+            ['QR', 'Renovación dinámica'],
             ['3 roles', 'Acceso seguro'],
             ['24/7', 'Automatización'],
           ].map(([value, label]) => (

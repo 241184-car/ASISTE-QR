@@ -184,95 +184,21 @@ export function SessionsSection({
 
   return (
     <div className="space-y-5">
-      <Card
-        title="Abrir sesión de clase"
-        description="El servidor calcula el horario y valida que el bloque pertenezca a uno de tus cursos."
-      >
-        {activeSchedules.length === 0 ? (
-          <EmptyState
-            icon={CalendarPlus}
-            title="Sin horarios activos"
-            message="Necesitas al menos un horario activo para crear una sesión. El administrador registra los horarios de tus cursos."
-          />
-        ) : (
-          <form
-            onSubmit={openSession}
-            method="post"
-            className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-          >
-            <label className="block xl:col-span-2">
-              <span className="mb-1.5 block text-sm font-bold text-slate-700">Horario</span>
-              <select
-                value={scheduleId}
-                onChange={(event) => setScheduleId(event.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-[#1769AA] focus:ring-2 focus:ring-blue-100"
-              >
-                {activeSchedules.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {DAY_NAMES[item.dayOfWeek]} {item.startTime}–{item.endTime} · {item.courseCode}{' '}
-                    · {item.courseName}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1.5 block text-sm font-bold text-slate-700">Fecha de clase</span>
-              <input
-                type="date"
-                value={dateKey}
-                max={snapshot.todayKey}
-                onChange={(event) => setDateKey(event.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-[#1769AA] focus:ring-2 focus:ring-blue-100"
-              />
-            </label>
-            <div className="sm:col-span-2 xl:col-span-3">
-              <p
-                className={
-                  'rounded-xl px-4 py-3 text-sm font-semibold ' +
-                  (issue ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700')
-                }
-              >
-                {issue ||
-                  `Se abrirá el bloque de ${formatDateKey(dateKey)} (${DAY_NAMES[dayOfWeek(dateKey)]}) y quedará disponible para el registro QR.`}
-              </p>
-            </div>
-            <div className="sm:col-span-2 xl:col-span-3">
-              <button
-                type="submit"
-                disabled={!canOpen}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#1769AA] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#125b95] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {pending === 'open' ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" /> Abriendo…
-                  </>
-                ) : (
-                  <>
-                    <CalendarPlus className="size-4" /> Abrir sesión
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
-        )}
-        {notice && (
-          <div className="mt-4">
-            <p
-              role={notice.tone === 'error' ? 'alert' : 'status'}
-              className={
-                'rounded-xl px-4 py-3 text-sm font-semibold ' +
-                (notice.tone === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700')
-              }
-            >
-              {notice.message}
-            </p>
-          </div>
-        )}
-      </Card>
+      {notice && (
+        <p
+          role={notice.tone === 'error' ? 'alert' : 'status'}
+          className={
+            'rounded-xl px-4 py-3 text-sm font-semibold ' +
+            (notice.tone === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700')
+          }
+        >
+          {notice.message}
+        </p>
+      )}
 
       <Card
         title="Historial de sesiones"
-        description={`${filtered.length} de ${snapshot.sessions.length} sesiones`}
+        description={`${filtered.length} de ${snapshot.sessions.length} sesiones · las sesiones automáticas se preparan y cierran según el horario`}
         action={
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <SearchField
@@ -315,7 +241,7 @@ export function SessionsSection({
           <EmptyState
             icon={Clock3}
             title="Aún no hay sesiones"
-            message="Abre tu primera sesión de clase con el formulario superior. Después podrás consultar el historial por fecha y curso."
+            message="Cuando el horario prepare una sesión o abras una desde el respaldo manual, aparecerá aquí para consultar su detalle."
           />
         ) : filtered.length === 0 ? (
           <EmptyState
@@ -415,6 +341,97 @@ export function SessionsSection({
             </table>
           </div>
         )}
+      </Card>
+
+      <Card
+        title="Respaldo manual"
+        description="Abre una sesión de forma manual solo si el flujo automático por horario no está disponible."
+      >
+        <details className="group rounded-xl border border-slate-200 bg-slate-50/60">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-[#102A43]">
+            Abrir sesión manualmente
+            <span className="text-xs font-semibold text-slate-500 group-open:hidden">
+              Mostrar formulario
+            </span>
+          </summary>
+          <div className="border-t border-slate-200 p-4">
+            <p className="mb-4 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">
+              Las sesiones abiertas manualmente quedan con{' '}
+              <code className="font-mono text-xs">automaticallyPrepared: false</code> y no se cierran
+              solas: debes cerrarlas tú. El sistema prepara y cierra automáticamente las sesiones
+              según el horario vigente.
+            </p>
+            {activeSchedules.length === 0 ? (
+              <EmptyState
+                icon={CalendarPlus}
+                title="Sin horarios activos"
+                message="Necesitas al menos un horario activo para crear una sesión. El administrador registra los horarios de tus cursos."
+              />
+            ) : (
+              <form
+                onSubmit={openSession}
+                method="post"
+                className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+              >
+                <label className="block xl:col-span-2">
+                  <span className="mb-1.5 block text-sm font-bold text-slate-700">Horario</span>
+                  <select
+                    value={scheduleId}
+                    onChange={(event) => setScheduleId(event.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-[#1769AA] focus:ring-2 focus:ring-blue-100"
+                  >
+                    {activeSchedules.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {DAY_NAMES[item.dayOfWeek]} {item.startTime}–{item.endTime} ·{' '}
+                        {item.courseCode} · {item.courseName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-bold text-slate-700">
+                    Fecha de clase
+                  </span>
+                  <input
+                    type="date"
+                    value={dateKey}
+                    max={snapshot.todayKey}
+                    onChange={(event) => setDateKey(event.target.value)}
+                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-[#1769AA] focus:ring-2 focus:ring-blue-100"
+                  />
+                </label>
+                <div className="sm:col-span-2 xl:col-span-3">
+                  <p
+                    className={
+                      'rounded-xl px-4 py-3 text-sm font-semibold ' +
+                      (issue ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700')
+                    }
+                  >
+                    {issue ||
+                      `Se abrirá el bloque de ${formatDateKey(dateKey)} (${DAY_NAMES[dayOfWeek(dateKey)]}) y quedará disponible para el registro QR.`}
+                  </p>
+                </div>
+                <div className="sm:col-span-2 xl:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={!canOpen}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#1769AA] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#125b95] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {pending === 'open' ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" /> Abriendo…
+                      </>
+                    ) : (
+                      <>
+                        <CalendarPlus className="size-4" /> Abrir sesión manual
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </details>
       </Card>
 
       {detailError && <ErrorBanner message={detailError} onRetry={() => setDetailError('')} />}

@@ -58,6 +58,7 @@ let studentRetired
 let studentRate
 let studentConcurrent
 let studentScheduled
+let scheduledSessionEnd
 let studentCancelled
 let studentMoved
 let studentHoliday
@@ -441,8 +442,17 @@ before(async () => {
     }),
   ])
 
-  const scheduledStart = new Date(Math.floor((now - 2 * 60_000) / 60_000) * 60_000)
-  const scheduledEnd = new Date(scheduledStart.getTime() + 60 * 60_000)
+  const scheduledStart = new Date(
+    Math.max(
+      new Date(`${today.dateKey}T00:00:00-05:00`).getTime(),
+      Math.floor((now - 2 * 60_000) / 60_000) * 60_000,
+    ),
+  )
+  const todayEndLimit = new Date(`${today.dateKey}T23:59:00-05:00`)
+  const scheduledEnd = new Date(
+    Math.min(scheduledStart.getTime() + 60 * 60_000, todayEndLimit.getTime()),
+  )
+  scheduledSessionEnd = scheduledEnd
   const tomorrowKey = new Date(
     new Date(`${today.dateKey}T12:00:00Z`).getTime() + 24 * 60 * 60_000,
   )
@@ -647,7 +657,14 @@ test('rechaza tokens vencidos, manipulados o mal formados', async () => {
   assert.equal(expired.body.code, 'token-expired')
 
   const valid = makeToken(ids.active)
-  const tampered = valid.slice(0, -1) + (valid.endsWith('A') ? 'B' : 'A')
+  // Se altera un carácter central del MAC: el último carácter base64url puede
+  // contener bits de relleno y decodificarse al mismo valor.
+  const macStart = valid.lastIndexOf('.') + 1
+  const tamperIndex = macStart + 10
+  const tampered =
+    valid.slice(0, tamperIndex) +
+    (valid[tamperIndex] === 'A' ? 'B' : 'A') +
+    valid.slice(tamperIndex + 1)
   const altered = await scanCall(studentEdge, { token: tampered })
   assert.equal(altered.status, 400)
   assert.equal(altered.body.code, 'invalid-token')
@@ -766,7 +783,11 @@ test('evita duplicados bajo concurrencia', async () => {
   assert.equal(snapshot.size, 1)
 })
 
-test('acepta una sesión automática que sigue vigente en el horario', async () => {
+test('acepta una sesión automática que sigue vigente en el horario', async (t) => {
+  if (Date.now() >= scheduledSessionEnd.getTime() - 2_000) {
+    t.skip('La ventana de la clase de prueba termina al cerrar el día en Lima.')
+    return
+  }
   const result = await scanCall(studentScheduled, { token: makeToken(scheduledSessionId) })
   assert.equal(result.status, 200)
   assert.equal(result.body.alreadyRegistered, false)

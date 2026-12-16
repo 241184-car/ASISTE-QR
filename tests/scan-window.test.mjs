@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { evaluateQrScanTiming } from '../src/shared/attendance/scan-window.ts'
+import {
+  effectiveQrCloseMs,
+  evaluateQrScanTiming,
+  qrWindowPhaseAt,
+} from '../src/shared/attendance/scan-window.ts'
 
 const startsAt = new Date('2026-04-06T08:00:00-05:00')
 const atMinute = (minute, seconds = 0) =>
@@ -49,4 +53,37 @@ test('el fin del bloque bloquea aunque la ventana de tardanza siga abierta', () 
     ok: true,
     classification: 'presente',
   })
+})
+
+test('la fase del QR usa la hora del servidor y el cierre efectivo del bloque', () => {
+  const registrationClosesAt = new Date('2026-04-06T08:20:00-05:00')
+  const blockClosesAt = new Date('2026-04-06T10:00:00-05:00')
+
+  assert.equal(effectiveQrCloseMs(registrationClosesAt, blockClosesAt), registrationClosesAt.getTime())
+  assert.equal(
+    effectiveQrCloseMs(registrationClosesAt, new Date('2026-04-06T08:15:00-05:00')),
+    atMinute(15).getTime(),
+  )
+
+  const phase = (now, closesAt = blockClosesAt) =>
+    qrWindowPhaseAt({
+      startsAt,
+      registrationClosesAt,
+      closesAt,
+      now,
+    })
+
+  assert.equal(phase(atMinute(-1)), 'not-started')
+  assert.equal(phase(atMinute(0)), 'open')
+  assert.equal(phase(atMinute(19, 59)), 'open')
+  assert.equal(phase(atMinute(20)), 'closed')
+  assert.equal(phase(atMinute(5), atMinute(3)), 'closed')
+  assert.equal(
+    qrWindowPhaseAt({
+      startsAt: 'fecha-invalida',
+      registrationClosesAt,
+      now: atMinute(5),
+    }),
+    'closed',
+  )
 })

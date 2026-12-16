@@ -558,7 +558,8 @@ export default function AttendanceReportsPanel({
           <p className="self-center text-xs text-slate-500">
             Reporte generado{' '}
             {new Date(report.generatedAt).toLocaleString('es-PE', { timeZone: 'America/Lima' })}.
-            Las ausencias se procesan bajo demanda, no de forma desatendida.
+            El sistema también genera ausencias automáticamente al procesar sesiones cerradas
+            mediante el tick programado; este botón permite adelantarlas o reintentarlas.
           </p>
         )}
       </div>

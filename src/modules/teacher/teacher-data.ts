@@ -63,6 +63,23 @@ export type TeacherScheduleView = {
   status: string
 }
 
+export type TeacherOccurrenceView = {
+  sessionKey: string
+  scheduleId: string
+  courseId: string
+  courseCode: string
+  courseName: string
+  dateKey: string
+  startsAt: string
+  endsAt: string
+  presentUntil: string
+  registrationClosesAt: string
+  classroom: string
+  status: 'programada' | 'activa' | 'cerrada' | 'cancelada'
+  source: 'regular' | 'rescheduled'
+  cancellationReason: string | null
+}
+
 export type TeacherSessionView = {
   id: string
   courseId: string
@@ -72,6 +89,7 @@ export type TeacherSessionView = {
   dateKey: string
   startsAt: string
   closesAt: string
+  registrationClosesAt: string
   status: string
   enrolled: number
   present: number
@@ -90,10 +108,12 @@ export type TeacherSettingsView = {
 
 export type TeacherPanelSnapshot = {
   todayKey: string
+  now: string
   stats: TeacherStats
   courses: TeacherCourseView[]
   students: TeacherStudentView[]
   schedules: TeacherScheduleView[]
+  occurrences: TeacherOccurrenceView[]
   sessions: TeacherSessionView[]
   settings: TeacherSettingsView | null
 }

@@ -46,8 +46,8 @@ export default function SessionSummary() {
         </dl>
 
         <p className="mt-6 rounded-2xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-slate-600">
-          La Fase 1 está activa: identidad verificada, rol leído desde Firestore y rutas protegidas.
-          El panel académico completo se conecta en la siguiente fase.
+          Identidad verificada, rol leído desde Firestore y rutas protegidas. El panel académico ya
+          está disponible según tu rol.
         </p>
 
         <button

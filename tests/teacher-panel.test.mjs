@@ -352,6 +352,13 @@ test('entrega solo cursos, estudiantes y horarios del docente', async () => {
   assert.ok(!body.courses.some((course) => course.id === otherCourseId))
   assert.equal(body.sessions.length, 0)
   assert.equal(body.settings.presentMinutes, 10)
+  assert.equal(body.settings.qrWindowSeconds, 30)
+  assert.equal(typeof body.now, 'string')
+  assert.ok(Array.isArray(body.occurrences))
+  assert.equal(body.occurrences.length, 1)
+  assert.equal(body.occurrences[0].scheduleId, scheduleId)
+  assert.equal(body.occurrences[0].courseId, courseId)
+  assert.equal(typeof body.occurrences[0].registrationClosesAt, 'string')
 })
 
 test('abre una sesión propia de forma idempotente y valida la fecha', async () => {
@@ -508,6 +515,16 @@ test('prepara sesiones propias por POST sin aceptar el ámbito enviado por el cl
   assert.equal(session.get('teacherUid'), teacher.uid)
   assert.equal(session.get('automaticallyPrepared'), true)
   assert.equal(session.get('status'), 'activa')
+
+  const snapshot = await call(teacher)
+  assert.equal(snapshot.status, 200)
+  assert.ok(
+    snapshot.body.occurrences.some(
+      (item) =>
+        item.scheduleId === automaticScheduleId && item.sessionKey === automaticScheduleId + '_' + today.dateKey,
+    ),
+  )
+  assert.ok(snapshot.body.sessions.some((item) => item.scheduleId === automaticScheduleId))
 })
 
 test('protege reportes y exportaciones, genera ausencias y audita correcciones', async () => {

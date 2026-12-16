@@ -184,7 +184,7 @@ export default function StudentDashboard({
 
           <Card
             title="Escáner QR"
-            description="Preparado para el registro dinámico de la Fase 4"
+            description="Registro dinámico con token renovable"
             action={
               <button
                 type="button"
@@ -219,8 +219,8 @@ export default function StudentDashboard({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-extrabold text-[#102A43]">Sin sesión activa</p>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    El docente abre la sesión al iniciar la clase. El escáner se habilitará en la
-                    Fase 4.
+                    El docente abre la sesión al iniciar la clase. Cuando haya una sesión activa,
+                    podrás escanear el código QR aquí.
                   </p>
                 </div>
               </div>

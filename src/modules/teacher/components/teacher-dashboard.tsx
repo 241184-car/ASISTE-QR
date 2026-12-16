@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -8,22 +9,154 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock3,
+  Loader2,
   QrCode,
   TrendingUp,
   Users,
 } from 'lucide-react'
 import type { TeacherPanelSnapshot, TeacherSection } from '../teacher-data'
+import {
+  formatRemaining,
+  selectCurrentClass,
+  type CurrentClassPhase,
+} from '../current-class'
 import { DAY_NAMES, formatDateKey, formatLongDateKey, formatTime, dayOfWeek } from '../format'
-import { Badge, Card, EmptyState, Metric, StatCard } from './ui'
+import { Badge, Card, EmptyState, Metric, StatCard, type Tone } from './ui'
+import { useServerNow } from './use-server-now'
+
+const PHASE_META: Record<CurrentClassPhase, { label: string; tone: Tone }> = {
+  activa: { label: 'En curso', tone: 'green' },
+  proxima: { label: 'Próxima', tone: 'blue' },
+  finalizada: { label: 'Finalizada', tone: 'slate' },
+  cancelada: { label: 'Cancelada', tone: 'red' },
+}
+
+function CurrentClassCard({
+  snapshot,
+  onShowQr,
+  onOpenAndShowQr,
+}: {
+  snapshot: TeacherPanelSnapshot
+  onShowQr: (sessionId: string) => void
+  onOpenAndShowQr: (scheduleId: string, dateKey: string) => Promise<void>
+}) {
+  const now = useServerNow(snapshot.now)
+  const current = selectCurrentClass(snapshot.occurrences, now)
+  const [openingQr, setOpeningQr] = useState(false)
+
+  async function openForQr(scheduleId: string, dateKey: string) {
+    setOpeningQr(true)
+    try {
+      await onOpenAndShowQr(scheduleId, dateKey)
+    } finally {
+      setOpeningQr(false)
+    }
+  }
+
+  if (!current) {
+    return (
+      <Card
+        title="Clase de ahora"
+        description="Estado según el horario, calendario y excepciones vigentes."
+      >
+        <p className="rounded-xl bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
+          No tienes clases programadas para hoy.
+        </p>
+      </Card>
+    )
+  }
+
+  const { occurrence, phase, countdownSeconds, effectiveClosesAt } = current
+  const meta = PHASE_META[phase]
+  const session = snapshot.sessions.find(
+    (item) => item.scheduleId === occurrence.scheduleId && item.dateKey === occurrence.dateKey,
+  )
+  const canProjectExisting = session?.status === 'activa' && phase !== 'cancelada'
+  const canOpenSession = !session && phase === 'activa' && occurrence.status !== 'cancelada'
+  const countdownLabel = phase === 'activa' ? 'Cierra en' : phase === 'proxima' ? 'Inicia en' : null
+
+  return (
+    <Card
+      title="Clase de ahora"
+      description="Estado según el horario, calendario y excepciones vigentes."
+      action={<Badge tone={meta.tone}>{meta.label}</Badge>}
+    >
+      <div className="flex flex-col gap-4 rounded-2xl border border-slate-100 bg-slate-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-sm font-extrabold text-[#102A43]">
+            {occurrence.courseCode} · {occurrence.courseName}
+          </p>
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1">
+              <Clock3 className="size-3.5" />
+              {formatTime(occurrence.startsAt)} – {formatTime(occurrence.endsAt)}
+            </span>
+            <span>· {occurrence.classroom || 'Aula por confirmar'}</span>
+            {occurrence.source === 'rescheduled' && <Badge tone="amber">Reprogramada</Badge>}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Registro QR hasta {formatTime(effectiveClosesAt)}
+            {!session && occurrence.status !== 'cancelada' ? ' · Sesión aún no creada' : ''}
+          </p>
+          {phase === 'cancelada' && occurrence.cancellationReason && (
+            <p className="mt-2 text-xs font-semibold text-red-700">
+              {occurrence.cancellationReason}
+            </p>
+          )}
+        </div>
+
+        <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-end">
+          {countdownLabel ? (
+            <p className="font-mono text-lg font-black tabular-nums text-[#102A43]">
+              {countdownLabel} {formatRemaining(countdownSeconds)}
+            </p>
+          ) : (
+            <p className="text-xs font-semibold text-slate-500">
+              {phase === 'cancelada'
+                ? 'La clase fue cancelada o no aplica.'
+                : 'La ventana de registro de esta clase terminó.'}
+            </p>
+          )}
+          {canProjectExisting && session && (
+            <button
+              type="button"
+              onClick={() => onShowQr(session.id)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1769AA] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#125b95]"
+            >
+              <QrCode className="size-4" /> Proyectar QR
+            </button>
+          )}
+          {canOpenSession && (
+            <button
+              type="button"
+              disabled={openingQr}
+              onClick={() => void openForQr(occurrence.scheduleId, occurrence.dateKey)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1769AA] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#125b95] disabled:opacity-60"
+            >
+              {openingQr ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <QrCode className="size-4" />
+              )}
+              Abrir sesión y proyectar QR
+            </button>
+          )}
+        </div>
+      </div>
+    </Card>
+  )
+}
 
 export default function TeacherDashboard({
   snapshot,
   onNavigate,
   onShowQr,
+  onOpenAndShowQr,
 }: {
   snapshot: TeacherPanelSnapshot
   onNavigate: (section: TeacherSection) => void
   onShowQr: (sessionId: string) => void
+  onOpenAndShowQr: (scheduleId: string, dateKey: string) => Promise<void>
 }) {
   const { stats, todayKey } = snapshot
   const weekday = dayOfWeek(todayKey)
@@ -50,6 +183,12 @@ export default function TeacherDashboard({
           message="Cuando un administrador cree un curso y te asigne como docente, aparecerá aquí junto con sus estudiantes y horarios."
         />
       )}
+
+      <CurrentClassCard
+        snapshot={snapshot}
+        onShowQr={onShowQr}
+        onOpenAndShowQr={onOpenAndShowQr}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

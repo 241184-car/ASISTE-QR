@@ -16,6 +16,7 @@ import type {
   StudentQrSessionView,
 } from '../student-data'
 import { DAY_NAMES, dayOfWeek, formatDateKey, formatTime } from '@/modules/teacher/format'
+import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
 import { Badge, Card, EmptyState } from '@/modules/teacher/components/ui'
 import { QrScanner } from './qr-scanner'
 
@@ -72,11 +73,16 @@ export function QrSection({
       snapshot.activeSessions.map((session) => {
         const startsAt = new Date(session.startsAt).getTime()
         const presentUntil = new Date(session.presentUntil).getTime()
-        const closesAt = new Date(session.registrationClosesAt).getTime()
+        const registrationCloses = new Date(session.registrationClosesAt).getTime()
+        const blockCloses = new Date(session.closesAt).getTime()
+        const closesAt = Number.isFinite(blockCloses)
+          ? Math.min(registrationCloses, blockCloses)
+          : registrationCloses
         let availability: StudentQrAvailability = 'cerrado'
         if (now < startsAt) availability = 'proximo'
+        else if (now >= closesAt) availability = 'cerrado'
         else if (now < presentUntil) availability = 'presente'
-        else if (now < closesAt) availability = 'tardanza'
+        else availability = 'tardanza'
         return {
           ...session,
           availability,
@@ -85,6 +91,8 @@ export function QrSection({
       }),
     [now, snapshot.activeSessions],
   )
+  const windowSeconds =
+    snapshot.settings?.qrWindowSeconds ?? ATTENDANCE_DEFAULTS.qrLifetimeSeconds
 
   const todayKey = snapshot.todayKey
   const weekday = dayOfWeek(todayKey)
@@ -106,8 +114,9 @@ export function QrSection({
             </span>
             <h2 className="mt-3 text-2xl font-extrabold sm:text-3xl">Escáner QR de asistencia</h2>
             <p className="mt-2 text-sm leading-6 text-blue-100/70">
-              Escanea el código proyectado por tu docente. El token rota cada 30 segundos y se
-              valida en el servidor junto con tu matrícula y la ventana de puntualidad.
+              Escanea el código proyectado por tu docente. El token rota cada {windowSeconds}{' '}
+              segundos y se valida en el servidor junto con tu matrícula y la ventana de
+              puntualidad.
             </p>
           </div>
           <div className="mx-auto grid size-40 shrink-0 place-items-center rounded-3xl border-2 border-dashed border-blue-300/30 bg-white/5">
@@ -235,7 +244,7 @@ export function QrSection({
                 </button>
                 <p className="mt-2 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                   {session.availability === 'presente' || session.availability === 'tardanza'
-                    ? 'El código se renueva cada 30 segundos'
+                    ? `El código se renueva cada ${windowSeconds} segundos`
                     : 'Disponible durante la ventana de registro'}
                 </p>
               </article>
@@ -248,8 +257,8 @@ export function QrSection({
         <div className="flex items-start gap-3 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs leading-5 text-slate-600">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-[#1769AA]" />
           <p>
-            El token QR se firmará por franjas de 30 segundos y se validará en el servidor junto con
-            tu matrícula, la sesión y la ventana de puntualidad.
+            El token QR se firma por franjas de {windowSeconds} segundos y se valida en el
+            servidor junto con tu matrícula, la sesión y la ventana de puntualidad.
           </p>
         </div>
         <div className="flex items-start gap-3 rounded-2xl border border-slate-100 bg-white px-4 py-3 text-xs leading-5 text-slate-600 shadow-sm">
@@ -264,8 +273,8 @@ export function QrSection({
       {snapshot.settings && (
         <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500 shadow-sm">
           Configuración vigente: {snapshot.settings.presentMinutes} min de puntualidad,{' '}
-          {snapshot.settings.lateMinutes} min de tolerancia, token QR de 30 s y zona horaria{' '}
-          {snapshot.settings.timezone}.
+          {snapshot.settings.lateMinutes} min de tolerancia, token QR de{' '}
+          {snapshot.settings.qrWindowSeconds} s y zona horaria {snapshot.settings.timezone}.
         </p>
       )}
 

@@ -18,11 +18,13 @@ import { getFirebaseClient } from '@/lib/firebase/client'
 import { useAuth } from '@/modules/authentication/components/auth-provider'
 import type { QrTokenResponse } from '@/modules/attendance/attendance-data'
 import {
+  AttendanceRequestError,
   requestQrToken,
   type QrTokenProvider,
 } from '@/modules/attendance/services/attendance-client'
 import { isAttendanceOrigin, isAttendanceStatus } from '@/shared/models/academic'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
+import { qrWindowPhaseAt, effectiveQrCloseMs } from '@/shared/attendance/scan-window'
 import type {
   TeacherAttendanceRow,
   TeacherPanelSnapshot,
@@ -32,6 +34,7 @@ import type {
 import { fetchTeacherSession } from '../services/teacher-client'
 import { formatDateKey, formatTime } from '../format'
 import { Badge, Card, EmptyState } from './ui'
+import { useServerNow } from './use-server-now'
 
 type LiveStatus = Exclude<TeacherAttendanceRow['status'], 'sin-registro'>
 
@@ -92,18 +95,14 @@ export function QrSection({
 
   const [qr, setQr] = useState<QrTokenResponse | null>(null)
   const [qrError, setQrError] = useState('')
+  const [qrErrorCode, setQrErrorCode] = useState('')
   const [qrLoading, setQrLoading] = useState(false)
-  const [now, setNow] = useState(() => Date.now())
   const deadlineRef = useRef<number | null>(null)
+  const serverNow = useServerNow(qr?.serverTime ?? snapshot.now)
 
   const [rows, setRows] = useState<TeacherAttendanceRow[]>([])
   const [liveMode, setLiveMode] = useState<'connecting' | 'live' | 'polling'>('connecting')
   const detailRef = useRef<TeacherSessionDetail | null>(null)
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
 
   useEffect(() => {
     detailRef.current = null
@@ -111,44 +110,70 @@ export function QrSection({
     setLiveMode('connecting')
   }, [session?.id])
 
+  const sessionIdForQr = session?.id
   const loadToken = useCallback(async () => {
-    if (!active || !session) return
+    if (!active || !sessionIdForQr) return
     setQrLoading(true)
     try {
-      const next = await requestQrToken(token, session.id)
+      const next = await requestQrToken(token, sessionIdForQr)
       const expiresAt = new Date(next.expiresAt).getTime()
       const serverTime = new Date(next.serverTime).getTime()
       deadlineRef.current = Date.now() + Math.max(0, expiresAt - serverTime)
       setQr(next)
       setQrError('')
+      setQrErrorCode('')
     } catch (reason) {
       setQr(null)
       deadlineRef.current = null
+      setQrErrorCode(reason instanceof AttendanceRequestError ? reason.code : '')
       setQrError(reason instanceof Error ? reason.message : 'No se pudo generar el código QR.')
     } finally {
       setQrLoading(false)
     }
-  }, [active, session, token])
+  }, [active, sessionIdForQr, token])
+
+  const sessionPhase = session
+    ? qrWindowPhaseAt({
+        startsAt: session.startsAt,
+        registrationClosesAt: session.registrationClosesAt,
+        closesAt: session.closesAt,
+        now: new Date(serverNow),
+      })
+    : 'closed'
+  const closedByServerTime = Boolean(active && sessionPhase === 'closed')
+  const closedByServer = qrErrorCode === 'window-closed' || qrErrorCode === 'session-closed'
+  const showClosed = Boolean(active && (closedByServerTime || closedByServer))
+  const effectiveCloseIso = session
+    ? new Date(effectiveQrCloseMs(session.registrationClosesAt, session.closesAt)).toISOString()
+    : null
+  const showNotStarted = Boolean(
+    active && !showClosed && (sessionPhase === 'not-started' || qrErrorCode === 'not-started'),
+  )
 
   useEffect(() => {
     setQr(null)
     deadlineRef.current = null
     setQrError('')
-    if (!active) return
-    void loadToken()
-  }, [active, loadToken])
+    setQrErrorCode('')
+  }, [session?.id])
 
   useEffect(() => {
-    if (!qr || !active) return
-    const delay = Math.max(1000, (deadlineRef.current ?? Date.now() + 30_000) - Date.now() + 250)
+    if (!active || !sessionIdForQr || sessionPhase !== 'open') return
+    void loadToken()
+  }, [active, loadToken, sessionIdForQr, sessionPhase])
+
+  useEffect(() => {
+    if (!qr || !active || sessionPhase !== 'open') return
+    const windowMs = Math.max(1, qr.windowSeconds || settings.qrWindowSeconds) * 1000
+    const delay = Math.max(1000, (deadlineRef.current ?? Date.now() + windowMs) - Date.now() + 250)
     const timer = window.setTimeout(() => void loadToken(), delay)
     return () => window.clearTimeout(timer)
-  }, [qr, active, loadToken])
+  }, [active, loadToken, qr, sessionPhase, settings.qrWindowSeconds])
 
   useEffect(() => {
     if (!active) return
     const refresh = () => {
-      if (document.visibilityState === 'visible') void loadToken()
+      if (document.visibilityState === 'visible' && sessionPhase === 'open') void loadToken()
     }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
@@ -156,7 +181,7 @@ export function QrSection({
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
     }
-  }, [active, loadToken])
+  }, [active, loadToken, sessionPhase])
 
   const loadDetail = useCallback(async () => {
     if (!session) return
@@ -252,7 +277,8 @@ export function QrSection({
     }
   }, [active, loadDetail, session, snapshot.students, user])
 
-  const remaining = qr && deadlineRef.current ? Math.ceil((deadlineRef.current - now) / 1000) : 0
+  const remaining =
+    qr && deadlineRef.current ? Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000)) : 0
   const registered = rows.filter((row) => row.status !== 'sin-registro')
   const present = registered.filter((row) => row.status === 'presente').length
   const late = registered.filter((row) => row.status === 'tardanza').length
@@ -265,7 +291,7 @@ export function QrSection({
     <div className="space-y-5">
       <Card
         title="Código QR de asistencia"
-        description="El servidor firma un token por franja de 30 segundos. El navegador solo lo proyecta."
+        description={`El servidor firma un token por franja de ${settings.qrWindowSeconds} segundos. El navegador solo lo proyecta.`}
         action={
           <button
             type="button"
@@ -342,10 +368,7 @@ export function QrSection({
                       </dt>
                       <dd className="mt-1 flex items-center gap-1.5 font-mono text-sm font-bold text-amber-800">
                         <Clock3 className="size-3.5" />
-                        {addMinutes(
-                          session.startsAt,
-                          settings.presentMinutes + settings.lateMinutes,
-                        )}
+                        {effectiveCloseIso ? formatTime(effectiveCloseIso) : '—'}
                       </dd>
                     </div>
                   </dl>
@@ -360,7 +383,47 @@ export function QrSection({
             </div>
 
             <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-6 text-center">
-              {active && qr ? (
+              {showClosed ? (
+                <>
+                  <span className="grid size-16 place-items-center rounded-2xl bg-white text-slate-400 ring-1 ring-slate-200">
+                    <QrCode className="size-8" aria-hidden="true" />
+                  </span>
+                  <h3 className="mt-4 text-base font-extrabold text-[#102A43]">
+                    Registro cerrado
+                  </h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-500">
+                    La ventana de registro de esta clase ya cerró. Si la sesión sigue activa, puedes
+                    cerrarla desde Asistencia.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onShowSessions}
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    Ir a Asistencia
+                  </button>
+                </>
+              ) : showNotStarted ? (
+                <>
+                  <span className="grid size-16 place-items-center rounded-2xl bg-white text-[#1769AA] ring-1 ring-blue-100">
+                    <Clock3 className="size-8" aria-hidden="true" />
+                  </span>
+                  <h3 className="mt-4 text-base font-extrabold text-[#102A43]">
+                    La clase aún no inicia
+                  </h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-500">
+                    El registro QR se abrirá a las {formatTime(session?.startsAt ?? '')}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void loadToken()}
+                    disabled={qrLoading}
+                    className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#1769AA] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#12558a] disabled:opacity-60"
+                  >
+                    <RefreshCw className="size-4" /> Reintentar
+                  </button>
+                </>
+              ) : active && qr ? (
                 <>
                   <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
                     <QRCodeSVG
@@ -547,8 +610,9 @@ export function QrSection({
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-100 bg-white px-5 py-4 text-sm text-slate-600 shadow-sm">
         <ShieldCheck className="size-5 shrink-0 text-[#1769AA]" />
         <p>
-          Seguridad: el token se firma con HMAC-SHA256 por franjas de 30 segundos y se valida en el
-          servidor. Ningún estudiante escribe la asistencia directamente en Firestore.
+          Seguridad: el token se firma con HMAC-SHA256 por franjas de{' '}
+          {settings.qrWindowSeconds} segundos y se valida en el servidor. Ningún estudiante escribe
+          la asistencia directamente en Firestore.
         </p>
       </div>
     </div>
