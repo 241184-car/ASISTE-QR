@@ -107,16 +107,25 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
 - `src/shared/qr/token.ts` implementa el token determinista
   `AQ1.<franjaBase36>.<sesión>.<HMAC>` con HMAC-SHA256, comparación en tiempo
   constante y rechazo estricto de franjas anteriores o futuras.
-- `POST /api/attendance/qr/token` lo emite solo para el docente propietario de una
-  sesión activa y dentro de la ventana. `POST /api/attendance/qr/scan` registra la
-  asistencia del estudiante autenticado con transacción, ID determinista, límite
-  de intentos y GPS complementario.
+- `POST /api/attendance/qr/token` lo emite el docente propietario o un
+  administrador activo para una sesión vigente y dentro de la ventana de
+  registro; el rol se toma del claim reconciliado y nunca del cliente.
+  `POST /api/attendance/qr/scan` registra la asistencia del estudiante
+  autenticado con transacción, ID determinista, límite de intentos y GPS
+  complementario.
+- `GET /api/attendance/qr/monitor` devuelve las sesiones activas, cerradas y
+  próximas del día según los horarios en `America/Lima`, junto con la hora del
+  servidor, el tramo (`presente`/`tardanza`/`cerrado`) y los ajustes de ventana;
+  no expone tokens. El monitor QR del panel administrativo y docente sondea cada
+  20 s, refresca al volver a la pestaña y prepara las sesiones del horario sin
+  exigir apertura manual. Solo incluye los cursos del docente o todos los del
+  administrador.
 - El secreto de producción se configura en `QR_TOKEN_SECRET` (base64, mínimo 32
   bytes). En emuladores se usa un secreto de desarrollo; sin secreto en producción
   el endpoint falla cerrado.
-- La vista docente usa `qrcode.react`, renueva el token cada 30 segundos y escucha
-  la asistencia con el índice `attendance(teacherUid, sessionId, markedAt)`. Si el
-  listener falla, el panel sondea cada 15 segundos.
+- El QR rota según `qrWindowSeconds` y se muestra únicamente mientras la ventana
+  de registro está abierta. La vista docente conserva el listener de Firestore y
+  el sondeo de respaldo para las asistencias en vivo.
 
 ## Etapa 5B: persistencia del motor de horarios
 

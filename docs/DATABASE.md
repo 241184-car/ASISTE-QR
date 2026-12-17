@@ -77,8 +77,10 @@ reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 - `openSession` / `closeSession` — administrador o docente titular.
 - `markAttendance` — administrador o docente titular; rechaza sesiones cerradas y
   estudiantes no matriculados; no sobrescribe registros existentes.
-- `issueQrToken` — docente propietario; emite el token HMAC de una sesión activa y
-  dentro de la ventana de registro.
+- `issueQrToken` — docente propietario o administrador activo; emite el token HMAC
+  de una sesión vigente dentro de la ventana de registro y revalida el horario
+  para sesiones automáticas. `readQrMonitor` — administrador o docente; prepara
+  las sesiones del horario y resume el estado del día sin emitir tokens.
 - `scanQrAttendance` — estudiante autenticado; deriva el `studentId` de su UID,
   verifica firma, franja, sesión, curso, matrícula y ventana, y registra con una
   transacción idempotente. Aplica un límite de intentos por UID.

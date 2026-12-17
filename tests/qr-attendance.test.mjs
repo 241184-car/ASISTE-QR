@@ -48,6 +48,8 @@ let output = ''
 let teacher
 let otherTeacher
 let admin
+let inactiveAdmin
+let emptyTeacher
 let studentMain
 let studentLate
 let studentEdge
@@ -87,8 +89,10 @@ const scheduleIds = {
   moved: 'horario-qr-reprogramada-' + suffix,
   holiday: 'horario-qr-feriado-' + suffix,
   noLonger: 'horario-qr-vencida-' + suffix,
+  other: 'horario-qr-ajeno-' + suffix,
 }
 const scheduledSessionId = scheduleIds.scheduled + '_' + today.dateKey
+const otherScheduledSessionId = scheduleIds.other + '_' + today.dateKey
 const cancelledSessionId = scheduleIds.cancelled + '_' + today.dateKey
 const movedSessionId = scheduleIds.moved + '_' + today.dateKey
 const holidaySessionId = scheduleIds.holiday + '_' + today.dateKey
@@ -256,6 +260,18 @@ function scanCall(account, payload) {
   }))
 }
 
+function monitorCall(account) {
+  return fetch(base + '/api/attendance/qr/monitor', {
+    headers: {
+      ...(account && { Authorization: 'Bearer ' + account.token }),
+    },
+  }).then(async (response) => ({
+    status: response.status,
+    cacheControl: response.headers.get('cache-control'),
+    body: await response.json(),
+  }))
+}
+
 async function waitForServer() {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     try {
@@ -309,6 +325,8 @@ before(async () => {
     teacher,
     otherTeacher,
     admin,
+    inactiveAdmin,
+    emptyTeacher,
     studentMain,
     studentLate,
     studentEdge,
@@ -329,6 +347,8 @@ before(async () => {
     seedAccount('docente', 'docente-qr'),
     seedAccount('docente', 'docente-qr-ajeno'),
     seedAccount('administrador', 'admin-qr'),
+    seedAccount('administrador', 'admin-qr-inactivo', 'inactivo'),
+    seedAccount('docente', 'docente-qr-sin-cursos'),
     seedAccount('estudiante', 'estudiante-qr-principal'),
     seedAccount('estudiante', 'estudiante-qr-tarde'),
     seedAccount('estudiante', 'estudiante-qr-borde'),
@@ -468,6 +488,11 @@ before(async () => {
     startTime: limaClock(scheduledStart),
     endTime: limaClock(scheduledEnd),
   })
+  await seedValidatedSchedule(scheduleIds.other, {
+    courseId: otherCourseId,
+    startTime: limaClock(scheduledStart),
+    endTime: limaClock(scheduledEnd),
+  })
   await seedSession(scheduledSessionId, {
     courseId,
     teacherUid: teacher.uid,
@@ -574,10 +599,10 @@ after(async () => {
   await deleteApp(app)
 })
 
-test('protege la generación de QR con rol docente y sesión propia', async () => {
+test('protege la generación de QR con roles autorizados y sesión propia', async () => {
   assert.equal((await tokenCall(null, ids.active)).status, 401)
   assert.equal((await tokenCall(studentMain, ids.active)).status, 403)
-  assert.equal((await tokenCall(admin, ids.active)).status, 403)
+  assert.equal((await tokenCall(inactiveAdmin, ids.active)).status, 403)
   assert.equal((await tokenCall(otherTeacher, ids.active)).status, 404)
 
   const result = await tokenCall(teacher, ids.active)
@@ -594,6 +619,14 @@ test('protege la generación de QR con rol docente y sesión propia', async () =
   assert.ok(expiresAt - serverTime <= 30_000)
   assert.equal(result.body.session.id, ids.active)
   assert.equal(result.body.session.locationMode, 'advisory')
+
+  const adminResult = await tokenCall(admin, ids.active)
+  assert.equal(adminResult.status, 200)
+  assert.match(
+    adminResult.body.token,
+    /^AQ1\.[0-9a-z]+\.[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.[A-Za-z0-9_-]{43}$/,
+  )
+  assert.equal(adminResult.body.session.id, ids.active)
 })
 
 test('rechaza sesiones cerradas, futuras o con ventana vencida', async () => {
@@ -608,6 +641,79 @@ test('rechaza sesiones cerradas, futuras o con ventana vencida', async () => {
   const windowClosed = await tokenCall(teacher, ids.windowClosed)
   assert.equal(windowClosed.status, 409)
   assert.equal(windowClosed.body.code, 'window-closed')
+})
+
+test('permite al administrador emitir QR de sesiones vigentes de cualquier docente', async () => {
+  const foreign = await tokenCall(admin, ids.other)
+  assert.equal(foreign.status, 200)
+  assert.equal(foreign.body.session.id, ids.other)
+  assert.equal(foreign.body.session.courseId, otherCourseId)
+
+  const closed = await tokenCall(admin, ids.closed)
+  assert.equal(closed.status, 409)
+  assert.equal(closed.body.code, 'session-closed')
+
+  const future = await tokenCall(admin, ids.future)
+  assert.equal(future.status, 409)
+  assert.equal(future.body.code, 'not-started')
+
+  const windowClosed = await tokenCall(admin, ids.windowClosed)
+  assert.equal(windowClosed.status, 409)
+  assert.equal(windowClosed.body.code, 'window-closed')
+})
+
+test('el monitor QR exige personal activo y respeta el ámbito por rol', async () => {
+  assert.equal((await monitorCall(null)).status, 401)
+  assert.equal((await monitorCall(studentMain)).status, 403)
+  assert.equal((await monitorCall(inactiveAdmin)).status, 403)
+
+  const adminMonitor = await monitorCall(admin)
+  assert.equal(adminMonitor.status, 200)
+  assert.match(adminMonitor.cacheControl, /no-store/)
+  assert.equal(adminMonitor.body.timezone, 'America/Lima')
+  assert.equal(adminMonitor.body.settings.qrWindowSeconds, 30)
+  assert.equal(adminMonitor.body.settings.timezone, 'America/Lima')
+  assert.equal(typeof adminMonitor.body.now, 'string')
+
+  if (Date.now() < scheduledSessionEnd.getTime() - 2_000) {
+    const scheduled = adminMonitor.body.active.find(
+      (item) => item.sessionId === scheduledSessionId,
+    )
+    assert.ok(scheduled, 'La sesión programada vigente debe estar activa')
+    assert.equal(scheduled.courseId, courseId)
+    assert.equal(scheduled.courseCode, 'AIS63')
+    assert.equal(scheduled.section, 'A')
+    assert.equal(scheduled.classroom, 'A-101')
+    assert.ok(['presente', 'tardanza'].includes(scheduled.tramo))
+    assert.equal(typeof scheduled.presentUntil, 'string')
+    assert.equal('token' in scheduled, false)
+
+    const otherScheduled = adminMonitor.body.active.find(
+      (item) => item.sessionId === otherScheduledSessionId,
+    )
+    assert.ok(otherScheduled, 'El administrador ve todas las sesiones activas')
+    assert.equal(otherScheduled.courseId, otherCourseId)
+
+    const teacherMonitor = await monitorCall(teacher)
+    assert.equal(teacherMonitor.status, 200)
+    assert.ok(teacherMonitor.body.active.length >= 1)
+    assert.ok(teacherMonitor.body.active.every((item) => item.teacherUid === teacher.uid))
+    assert.ok(
+      !teacherMonitor.body.active.some((item) => item.sessionId === otherScheduledSessionId),
+    )
+
+    const adminTokenForScheduled = await tokenCall(admin, otherScheduledSessionId)
+    assert.equal(adminTokenForScheduled.status, 200)
+  }
+})
+
+test('el monitor muestra un estado vacío limpio sin sesiones activas', async () => {
+  const empty = await monitorCall(emptyTeacher)
+  assert.equal(empty.status, 200)
+  assert.deepEqual(empty.body.active, [])
+  assert.equal(empty.body.nextOccurrence, null)
+  assert.equal(empty.body.dateKey, today.dateKey)
+  assert.equal(typeof empty.body.now, 'string')
 })
 
 test('registra asistencia presente con la hora del servidor', async () => {

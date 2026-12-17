@@ -36,6 +36,7 @@ import type {
 import { assertIdPart, scheduleVersionDocId, sessionDocId } from '@/shared/models/ids'
 
 const TEACHER = ['docente'] as const
+const QR_STAFF = ['administrador', 'docente'] as const
 const MAX_VERSIONS_PER_SCHEDULE = 200
 const MAX_EXCEPTIONS_PER_SCHEDULE = 500
 const MAX_CALENDAR_ENTRIES = 500
@@ -440,7 +441,7 @@ export async function advanceAutomaticallyPreparedSession(
   rawSessionId: string,
   now: Date = new Date(),
 ): Promise<void> {
-  requireRoles(actor, TEACHER)
+  const role = requireRoles(actor, QR_STAFF)
   let sessionId: string
   try {
     sessionId = assertIdPart(rawSessionId, 'sessionId')
@@ -451,7 +452,7 @@ export async function advanceAutomaticallyPreparedSession(
     throw new HttpError(400, 'invalid-argument', 'La hora de preparación no es válida.')
   }
 
-  await advancePreparedSessionById(sessionId, now, actor.uid)
+  await advancePreparedSessionById(sessionId, now, role === 'docente' ? actor.uid : null)
 }
 
 export type BatchAdvanceSummary = {

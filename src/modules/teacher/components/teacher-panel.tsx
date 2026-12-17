@@ -17,12 +17,12 @@ import {
 import { useAuth } from '@/modules/authentication/components/auth-provider'
 import { signOutApp } from '@/modules/authentication/services/auth-client'
 import type { TeacherPanelSnapshot, TeacherSection } from '../teacher-data'
-import { fetchTeacherPanel, runTeacherAction, type TokenProvider } from '../services/teacher-client'
+import { fetchTeacherPanel, type TokenProvider } from '../services/teacher-client'
 import { initials } from '../format'
 import TeacherDashboard from './teacher-dashboard'
 import { CoursesSection, SchedulesSection, StudentsSection } from './teacher-academics'
 import { SessionsSection } from './teacher-attendance'
-import { QrSection } from './teacher-qr'
+import { QrMonitor } from '@/modules/attendance/components/qr-monitor'
 import { ErrorBanner, LoadingBlock } from './ui'
 import AttendanceReportsPanel from '@/modules/reports/components/attendance-reports-panel'
 
@@ -45,6 +45,18 @@ const sections: {
     icon: BookOpen,
   },
   {
+    id: 'asistencia',
+    title: 'Asistencia',
+    subtitle: 'Listas de asistencia de tus sesiones y su detalle.',
+    icon: ClipboardList,
+  },
+  {
+    id: 'reportes',
+    title: 'Reportes',
+    subtitle: 'Consulta asistencia por curso, periodo y sesión.',
+    icon: ClipboardList,
+  },
+  {
     id: 'estudiantes',
     title: 'Estudiantes',
     subtitle: 'Estudiantes matriculados en tus cursos.',
@@ -57,21 +69,9 @@ const sections: {
     icon: CalendarDays,
   },
   {
-    id: 'asistencia',
-    title: 'Asistencia',
-    subtitle: 'Abre, cierra y consulta las sesiones de clase.',
-    icon: ClipboardList,
-  },
-  {
-    id: 'reportes',
-    title: 'Reportes',
-    subtitle: 'Consulta asistencia por curso, periodo y sesión.',
-    icon: ClipboardList,
-  },
-  {
     id: 'qr',
-    title: 'Código QR',
-    subtitle: 'Proyección del código QR y asistencias en vivo.',
+    title: 'Monitor QR',
+    subtitle: 'Código QR autónomo según tus horarios y ventana de registro.',
     icon: QrCode,
   },
 ]
@@ -86,7 +86,6 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
-  const [qrSessionId, setQrSessionId] = useState<string | undefined>()
   const loadRef = useRef<Promise<void> | null>(null)
 
   const load = useCallback(
@@ -148,25 +147,8 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  function showQr(sessionId: string) {
-    setQrSessionId(sessionId)
+  function showQr() {
     navigate('qr')
-  }
-
-  async function openAndShowQr(scheduleId: string, dateKey: string) {
-    try {
-      const result = await runTeacherAction(token, {
-        action: 'open-session',
-        scheduleId,
-        dateKey,
-      })
-      await load('refresh')
-      if (result.sessionId) showQr(result.sessionId)
-    } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : 'No se pudo abrir la sesión de la clase.',
-      )
-    }
   }
 
   const meta = sections.find((item) => item.id === section) ?? sections[0]
@@ -330,7 +312,6 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
                   snapshot={snapshot}
                   onNavigate={navigate}
                   onShowQr={showQr}
-                  onOpenAndShowQr={openAndShowQr}
                 />
               )}
               {section === 'cursos' && <CoursesSection snapshot={snapshot} />}
@@ -354,15 +335,7 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
                   }))}
                 />
               )}
-              {section === 'qr' && (
-                <QrSection
-                  snapshot={snapshot}
-                  token={token}
-                  initialSessionId={qrSessionId}
-                  onShowSessions={() => navigate('asistencia')}
-                  onRefreshPanel={() => void load('refresh')}
-                />
-              )}
+              {section === 'qr' && <QrMonitor token={token} />}
             </div>
           ) : null}
         </div>

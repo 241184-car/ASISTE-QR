@@ -8,6 +8,7 @@ import {
   Clock,
   GraduationCap,
   LogOut,
+  QrCode,
   Settings,
   Users,
 } from 'lucide-react'
@@ -17,6 +18,7 @@ import { LIMA_DAY_NAMES } from '@/shared/attendance/rules'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
 import type { AdminPageData, AdminResource, AdminRow } from '../admin-data'
 import AttendanceReportsPanel from '@/modules/reports/components/attendance-reports-panel'
+import { QrMonitor } from '@/modules/attendance/components/qr-monitor'
 
 const sections = {
   users: { title: 'Cuentas', icon: Users },
@@ -30,9 +32,10 @@ const sections = {
 } satisfies Record<AdminResource, { title: string; icon: typeof Users }>
 const adminSections = {
   ...sections,
+  monitor: { title: 'Monitor QR', icon: QrCode },
   reports: { title: 'Reportes de asistencia', icon: ClipboardList },
 }
-type AdminSectionKey = AdminResource | 'reports'
+type AdminSectionKey = AdminResource | 'monitor' | 'reports'
 
 const field = 'mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-900'
 const button =
@@ -943,6 +946,8 @@ export default function AdminPanel({ token }: { token: TokenProvider }) {
         </header>
         {section === 'reports' ? (
           <AttendanceReportsPanel token={token} administrative />
+        ) : section === 'monitor' ? (
+          <QrMonitor token={token} />
         ) : (
           <AdminSection key={section} resource={section} token={token} />
         )}

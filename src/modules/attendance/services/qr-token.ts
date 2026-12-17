@@ -2,10 +2,12 @@ import 'server-only'
 import { getAdminFirestore } from '@/lib/firebase/admin'
 import { HttpError, requireRoles, type ServerActor } from '@/lib/firebase/server-auth'
 import { mapClassSession, mapCourse } from '@/modules/academic/services/mappers'
+import { readOccurrencesForDate } from '@/modules/academic/services/occurrence-queries'
 import { advanceAutomaticallyPreparedSession } from '@/modules/academic/services/session-preparation'
 import { attendanceWindow, classifyAttendance } from '@/shared/attendance/rules'
 import { COLLECTIONS } from '@/shared/models/collections'
 import { assertIdPart } from '@/shared/models/ids'
+import type { ClassSession } from '@/shared/models/academic'
 import type { AppRole } from '@/shared/types/roles'
 import { QR_WINDOW_SECONDS, createQrToken } from '@/shared/qr/token'
 import type { QrTokenResponse } from '../attendance-data'
@@ -13,7 +15,7 @@ import { readAttendanceWindowSettings } from './attendance-settings'
 import { readQrLocationConfig } from './qr-location'
 import { getQrTokenSecret } from './qr-secret'
 
-const TEACHER: readonly AppRole[] = ['docente']
+const QR_STAFF: readonly AppRole[] = ['administrador', 'docente']
 
 function safeId(value: unknown, label: string): string {
   if (typeof value !== 'string' || value.length === 0) {
@@ -27,14 +29,60 @@ function safeId(value: unknown, label: string): string {
 }
 
 /**
- * Emite el token QR de una sesión activa. Solo el docente propietario del curso
- * puede generarlo; el administrador no emite tokens en esta fase.
+ * Revalida una sesión automática contra el horario vigente, el calendario y las
+ * excepciones. Las sesiones manuales legadas se conservan para no romper el
+ * respaldo histórico; el escaneo sigue aplicando su propia validación.
+ */
+async function assertScheduledSession(
+  actor: ServerActor,
+  session: ClassSession,
+  now: Date,
+): Promise<void> {
+  if (!session.automaticallyPrepared) return
+
+  const day = await readOccurrencesForDate(actor, session.dateKey, session.courseId, now)
+  const occurrence = day.occurrences.find((item) => item.sessionKey === session.id)
+  if (!occurrence || occurrence.status === 'cancelada') {
+    const reason = occurrence?.cancellationReason?.trim()
+    throw new HttpError(
+      409,
+      'session-cancelled',
+      reason
+        ? `La clase fue cancelada: ${reason}.`
+        : 'La clase fue cancelada o ya no está programada.',
+    )
+  }
+  if (occurrence.courseId !== session.courseId || occurrence.teacherUid !== session.teacherUid) {
+    throw new HttpError(
+      409,
+      'session-mismatch',
+      'La sesión ya no coincide con el curso o el docente del horario vigente.',
+    )
+  }
+  if (
+    occurrence.startsAt.getTime() !== session.startsAt.getTime() ||
+    occurrence.endsAt.getTime() !== session.closesAt.getTime()
+  ) {
+    throw new HttpError(
+      409,
+      'session-mismatch',
+      'El horario vigente cambió; la sesión ya no coincide con la clase programada.',
+    )
+  }
+}
+
+/**
+ * Emite el token QR de una sesión activa. Puede hacerlo el docente propietario
+ * del curso o un administrador activo. En ambos casos el servidor comprueba el
+ * estado persistido, la ventana de asistencia y, para sesiones automáticas, el
+ * horario vigente.
  */
 export async function issueQrToken(
   actor: ServerActor,
   body: Record<string, unknown>,
 ): Promise<QrTokenResponse> {
-  requireRoles(actor, TEACHER)
+  const role = requireRoles(actor, QR_STAFF)
+  const isAdministrator = role === 'administrador'
 
   const sessionId = safeId(body.sessionId, 'sesión')
   const db = getAdminFirestore()
@@ -44,7 +92,7 @@ export async function issueQrToken(
   const session = sessionSnapshot.exists
     ? mapClassSession(sessionSnapshot.id, sessionSnapshot.data())
     : null
-  if (!session || session.teacherUid !== actor.uid) {
+  if (!session || (!isAdministrator && session.teacherUid !== actor.uid)) {
     throw new HttpError(404, 'not-found', 'La sesión no existe o no pertenece a tus cursos.')
   }
   const courseSnapshot = await db.collection(COLLECTIONS.courses).doc(session.courseId).get()
@@ -52,7 +100,10 @@ export async function issueQrToken(
   if (!course) {
     throw new HttpError(404, 'not-found', 'El curso de la sesión no existe.')
   }
-  if (course.teacherUid !== actor.uid) {
+  if (session.teacherUid !== course.teacherUid) {
+    throw new HttpError(409, 'session-mismatch', 'La sesión no coincide con el curso asignado.')
+  }
+  if (!isAdministrator && course.teacherUid !== actor.uid) {
     throw new HttpError(403, 'forbidden', 'El curso no está asignado a tu cuenta.')
   }
   if (course.status !== 'activo') {
@@ -80,6 +131,7 @@ export async function issueQrToken(
   if (session.status !== 'activa') {
     throw new HttpError(409, 'session-closed', 'La sesión no está activa.')
   }
+  await assertScheduledSession(actor, session, serverNow)
 
   const issue = createQrToken({
     secret: getQrTokenSecret(),

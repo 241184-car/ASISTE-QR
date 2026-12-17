@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { HttpError } from '@/lib/firebase/server-auth'
+import { verifyQrStaff } from '@/modules/attendance/services/qr-access'
 import { issueQrToken } from '@/modules/attendance/services/qr-token'
-import { verifyPanelTeacher } from '@/modules/teacher/services/teacher-panel'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -19,7 +19,7 @@ function failure(error: unknown) {
 
 export async function POST(request: Request) {
   try {
-    const actor = await verifyPanelTeacher(request)
+    const actor = await verifyQrStaff(request)
     const input = await request.json().catch(() => null)
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
       return json({ message: 'Datos de la solicitud inválidos.' }, 400)

@@ -1,6 +1,5 @@
 'use client'
 
-import { useState } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -9,7 +8,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock3,
-  Loader2,
   QrCode,
   TrendingUp,
   Users,
@@ -34,24 +32,12 @@ const PHASE_META: Record<CurrentClassPhase, { label: string; tone: Tone }> = {
 function CurrentClassCard({
   snapshot,
   onShowQr,
-  onOpenAndShowQr,
 }: {
   snapshot: TeacherPanelSnapshot
-  onShowQr: (sessionId: string) => void
-  onOpenAndShowQr: (scheduleId: string, dateKey: string) => Promise<void>
+  onShowQr: () => void
 }) {
   const now = useServerNow(snapshot.now)
   const current = selectCurrentClass(snapshot.occurrences, now)
-  const [openingQr, setOpeningQr] = useState(false)
-
-  async function openForQr(scheduleId: string, dateKey: string) {
-    setOpeningQr(true)
-    try {
-      await onOpenAndShowQr(scheduleId, dateKey)
-    } finally {
-      setOpeningQr(false)
-    }
-  }
 
   if (!current) {
     return (
@@ -71,8 +57,7 @@ function CurrentClassCard({
   const session = snapshot.sessions.find(
     (item) => item.scheduleId === occurrence.scheduleId && item.dateKey === occurrence.dateKey,
   )
-  const canProjectExisting = session?.status === 'activa' && phase !== 'cancelada'
-  const canOpenSession = !session && phase === 'activa' && occurrence.status !== 'cancelada'
+  const canProjectExisting = phase === 'activa' && occurrence.status !== 'cancelada'
   const countdownLabel = phase === 'activa' ? 'Cierra en' : phase === 'proxima' ? 'Inicia en' : null
 
   return (
@@ -117,28 +102,13 @@ function CurrentClassCard({
                 : 'La ventana de registro de esta clase terminó.'}
             </p>
           )}
-          {canProjectExisting && session && (
+          {canProjectExisting && (
             <button
               type="button"
-              onClick={() => onShowQr(session.id)}
+              onClick={onShowQr}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1769AA] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#125b95]"
             >
-              <QrCode className="size-4" /> Proyectar QR
-            </button>
-          )}
-          {canOpenSession && (
-            <button
-              type="button"
-              disabled={openingQr}
-              onClick={() => void openForQr(occurrence.scheduleId, occurrence.dateKey)}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1769AA] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#125b95] disabled:opacity-60"
-            >
-              {openingQr ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <QrCode className="size-4" />
-              )}
-              Abrir sesión y proyectar QR
+              <QrCode className="size-4" /> Ver QR en vivo
             </button>
           )}
         </div>
@@ -151,12 +121,10 @@ export default function TeacherDashboard({
   snapshot,
   onNavigate,
   onShowQr,
-  onOpenAndShowQr,
 }: {
   snapshot: TeacherPanelSnapshot
   onNavigate: (section: TeacherSection) => void
-  onShowQr: (sessionId: string) => void
-  onOpenAndShowQr: (scheduleId: string, dateKey: string) => Promise<void>
+  onShowQr: () => void
 }) {
   const { stats, todayKey } = snapshot
   const weekday = dayOfWeek(todayKey)
@@ -184,11 +152,7 @@ export default function TeacherDashboard({
         />
       )}
 
-      <CurrentClassCard
-        snapshot={snapshot}
-        onShowQr={onShowQr}
-        onOpenAndShowQr={onOpenAndShowQr}
-      />
+      <CurrentClassCard snapshot={snapshot} onShowQr={onShowQr} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -239,14 +203,14 @@ export default function TeacherDashboard({
             <EmptyState
               icon={CalendarDays}
               title="Sin sesiones registradas hoy"
-              message="Crea una sesión desde el módulo de asistencia cuando inicie tu clase."
+              message="Las sesiones se preparan y cierran automáticamente según tus horarios. Si aún no aparece ninguna, revisa que tu horario esté vigente."
             >
               <button
                 type="button"
-                onClick={() => onNavigate('asistencia')}
+                onClick={() => onNavigate('horarios')}
                 className="rounded-xl bg-[#1769AA] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#125b95]"
               >
-                Crear sesión
+                Ver horarios
               </button>
             </EmptyState>
           ) : (
@@ -278,9 +242,9 @@ export default function TeacherDashboard({
                   </div>
                   <button
                     type="button"
-                    onClick={() => onShowQr(session.id)}
+                    onClick={onShowQr}
                     className="grid size-9 place-items-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50"
-                    aria-label={`Ver código QR de ${session.courseName}`}
+                    aria-label={`Ver monitor QR de ${session.courseName}`}
                   >
                     <QrCode className="size-4" />
                   </button>
@@ -412,8 +376,8 @@ export default function TeacherDashboard({
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-blue-100 bg-blue-50 px-5 py-4 text-sm text-slate-600">
         <CheckCircle2 className="size-5 shrink-0 text-[#1769AA]" />
         <p>
-          Tus operaciones se validan en el servidor: solo puedes abrir y cerrar sesiones de los
-          cursos donde figuras como docente.
+          Tu panel prioriza cursos, listas de asistencia y reportes. Las sesiones y la ventana QR se
+          calculan en el servidor según tus horarios; no necesitas abrir sesiones manualmente.
         </p>
       </div>
     </div>
