@@ -21,8 +21,8 @@ const QR_STAFF: readonly AppRole[] = ['administrador', 'docente', 'monitor']
  */
 export async function verifyQrStaff(request: Request): Promise<ServerActor> {
   const actor = await verifyRequestActor(request, { checkRevoked: true })
-  requireVerifiedEmail(actor)
-  requireRoles(actor, QR_STAFF)
+  const role = requireRoles(actor, QR_STAFF)
+  if (role !== 'monitor') requireVerifiedEmail(actor)
 
   const account = await getAdminFirestore().collection(COLLECTIONS.users).doc(actor.uid).get()
   if (account.get('status') !== 'activo' || account.get('role') !== actor.role) {

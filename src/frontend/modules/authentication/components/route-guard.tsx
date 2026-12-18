@@ -53,6 +53,7 @@ export default function RouteGuard({
 
   const redirectToMonitor =
     profile?.role === 'monitor' && profile.status === 'activo' && !allow.includes('monitor')
+  const monitorWithoutEmailVerification = profile?.role === 'monitor' && profile.status === 'activo'
 
   useEffect(() => {
     if (!loading && configured && !user) {
@@ -94,7 +95,7 @@ export default function RouteGuard({
     )
   }
 
-  if (!user.emailVerified) {
+  if (!user.emailVerified && !monitorWithoutEmailVerification) {
     return (
       <Notice
         icon={<MailWarning className="size-6" />}

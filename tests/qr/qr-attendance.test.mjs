@@ -53,6 +53,8 @@ let monitor
 let inactiveMonitor
 let reconciledMonitor
 let forgedMonitor
+let unverifiedMonitor
+let unverifiedTeacher
 let emptyTeacher
 let studentMain
 let studentLate
@@ -103,10 +105,10 @@ const movedSessionId = scheduleIds.moved + '_' + today.dateKey
 const holidaySessionId = scheduleIds.holiday + '_' + today.dateKey
 const noLongerSessionId = scheduleIds.noLonger + '_' + today.dateKey
 
-async function seedAccount(role, label, status = 'activo', claimRole = role) {
+async function seedAccount(role, label, status = 'activo', claimRole = role, verified = true) {
   const uid = label + '-' + suffix
   const email = uid + '@asiste.test'
-  await auth.createUser({ uid, email, password, emailVerified: true })
+  await auth.createUser({ uid, email, password, emailVerified: verified })
   await auth.setCustomUserClaims(uid, { role: claimRole })
   await db.collection('users').doc(uid).set({
     uid,
@@ -115,7 +117,7 @@ async function seedAccount(role, label, status = 'activo', claimRole = role) {
     role,
     status,
     legacyId: null,
-    emailVerified: true,
+    emailVerified: verified,
     createdAt: stamp,
     updatedAt: stamp,
   })
@@ -353,6 +355,8 @@ before(async () => {
     inactiveMonitor,
     reconciledMonitor,
     forgedMonitor,
+    unverifiedMonitor,
+    unverifiedTeacher,
     emptyTeacher,
     studentMain,
     studentLate,
@@ -379,6 +383,8 @@ before(async () => {
     seedAccount('monitor', 'monitor-qr-inactivo', 'inactivo'),
     seedAccount('monitor', 'monitor-qr-reconciliado', 'activo', 'estudiante'),
     seedAccount('estudiante', 'estudiante-qr-falso-monitor', 'activo', 'monitor'),
+    seedAccount('monitor', 'monitor-qr-sin-verificar', 'activo', 'monitor', false),
+    seedAccount('docente', 'docente-qr-sin-verificar', 'activo', 'docente', false),
     seedAccount('docente', 'docente-qr-sin-cursos'),
     seedAccount('estudiante', 'estudiante-qr-principal'),
     seedAccount('estudiante', 'estudiante-qr-tarde'),
@@ -806,6 +812,23 @@ test('el rol monitor consulta el monitor global y emite QR solo para sesiones ac
   const otherDate = await tokenCall(monitor, ids.otherDate)
   assert.equal(otherDate.status, 409)
   assert.equal(otherDate.body.code, 'session-closed')
+})
+
+test('permite al monitor activo sin correo verificado y mantiene la verificación para otros roles', async () => {
+  const monitorView = await monitorCall(unverifiedMonitor)
+  assert.equal(monitorView.status, 200)
+
+  const monitorToken = await tokenCall(unverifiedMonitor, ids.active)
+  assert.equal(monitorToken.status, 200)
+  assert.equal(monitorToken.body.session.id, ids.active)
+
+  const teacherView = await monitorCall(unverifiedTeacher)
+  assert.equal(teacherView.status, 403)
+  assert.equal(teacherView.body.code, 'email-not-verified')
+
+  const teacherToken = await tokenCall(unverifiedTeacher, ids.active)
+  assert.equal(teacherToken.status, 403)
+  assert.equal(teacherToken.body.code, 'email-not-verified')
 })
 
 test('mantiene bloqueado al rol monitor en cuentas, cursos, matrículas, avisos, ajustes y reportes', async () => {

@@ -17,8 +17,11 @@ export default function LoginForm() {
   const [message, setMessage] = useState('')
 
   useEffect(() => {
-    if (!loading && user && profile && user.emailVerified) {
-      router.replace(profile.role === 'monitor' ? '/monitor' : '/panel')
+    if (!loading && user && profile) {
+      const activeMonitor = profile.role === 'monitor' && profile.status === 'activo'
+      if (user.emailVerified || activeMonitor) {
+        router.replace(profile.role === 'monitor' ? '/monitor' : '/panel')
+      }
     }
   }, [loading, profile, router, user])
 
