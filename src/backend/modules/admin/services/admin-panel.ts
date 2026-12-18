@@ -9,10 +9,12 @@ import {
   type ServerActor,
 } from '@/backend/lib/firebase/server-auth'
 import {
+  approveTeacherAccount,
   createCourse,
   createNotification,
   enrollStudent,
   regenerateEnrollmentCode,
+  rejectTeacherAccount,
   updateAttendanceSettings,
 } from '@/backend/modules/academic/services/admin-commands'
 import {
@@ -32,6 +34,7 @@ import {
   updateSchedule,
 } from '@/backend/modules/academic/services/schedule-commands'
 import { LIMA_DAY_NAMES } from '@/shared/attendance/rules'
+import { displayTeacherDepartment, resolveTeacherDepartment } from '@/shared/constants/departments'
 import {
   ATTENDANCE_SETTINGS_DOC,
   COLLECTIONS,
@@ -39,6 +42,7 @@ import {
 } from '@/shared/models/collections'
 import { assertIdPart } from '@/shared/models/ids'
 import { isAccountStatus } from '@/shared/models/academic'
+import { normalizeText } from '@/shared/text/utf8'
 import type { AdminPageData, AdminResource, AdminRow } from '@/shared/contracts/admin'
 
 export async function verifyPanelAdministrator(request: Request): Promise<ServerActor> {
@@ -66,8 +70,8 @@ const rowMappers: Record<Exclude<AdminResource, 'settings'>, RowMapper> = {
     return (
       teacher && {
         id,
-        title: teacher.fullName,
-        detail: teacher.code + ' · ' + teacher.department,
+        title: normalizeText(teacher.fullName) || teacher.fullName,
+        detail: teacher.code + ' · ' + displayTeacherDepartment(teacher.department),
         status: teacher.status,
       }
     )
@@ -242,8 +246,9 @@ function optionalId(data: Record<string, unknown>, key: string): string | undefi
 
 async function saveAcademicProfile(actor: ServerActor, data: Record<string, unknown>) {
   const uid = id(data, 'uid')
-  const code = text(data, 'code', 40)
-  const area = text(data, 'area', 120)
+  const code = normalizeText(text(data, 'code', 40))
+  if (!code) return invalid('Revisa el campo code.')
+  const rawArea = normalizeText(text(data, 'area', 120))
   const kind = data.kind
   if (kind !== 'teachers' && kind !== 'students') return invalid('El tipo de perfil no es válido.')
 
@@ -263,6 +268,11 @@ async function saveAcademicProfile(actor: ServerActor, data: Record<string, unkn
       'account-role-mismatch',
       'La cuenta debe estar habilitada y tener el rol del perfil.',
     )
+  }
+
+  const area = kind === 'teachers' ? resolveTeacherDepartment(rawArea) : rawArea
+  if (!area) {
+    return invalid('Selecciona un departamento académico válido de la lista.')
   }
 
   const db = getAdminFirestore()
@@ -312,6 +322,16 @@ export async function runAdminPanelCommand(
     case 'profile':
       await saveAcademicProfile(actor, data)
       return 'Perfil académico guardado.'
+    case 'approve-teacher': {
+      const result = await approveTeacherAccount(actor, { uid: id(data, 'uid') })
+      return result.changed
+        ? 'Docente aprobado y activado.'
+        : 'El docente ya estaba activo; se sincronizaron sus permisos.'
+    }
+    case 'reject-teacher': {
+      const result = await rejectTeacherAccount(actor, { uid: id(data, 'uid') })
+      return result.changed ? 'Docente rechazado o desactivado.' : 'El docente ya estaba inactivo.'
+    }
     case 'course': {
       const result = await createCourse(actor, {
         courseId: id(data, 'requestId'),

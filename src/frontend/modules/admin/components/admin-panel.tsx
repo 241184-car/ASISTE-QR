@@ -16,6 +16,7 @@ import { useAuth } from '@/frontend/modules/authentication/components/auth-provi
 import { signOutApp } from '@/frontend/modules/authentication/services/auth-client'
 import { LIMA_DAY_NAMES } from '@/shared/attendance/rules'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
+import { TEACHER_DEPARTMENTS } from '@/shared/constants/departments'
 import type { AdminPageData, AdminResource, AdminRow } from '@/shared/contracts/admin'
 import AttendanceReportsPanel from '@/frontend/modules/reports/components/attendance-reports-panel'
 import { QrMonitor } from '@/frontend/modules/attendance/components/qr-monitor'
@@ -71,6 +72,88 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       {label}
       {children}
     </label>
+  )
+}
+
+const STATUS_TONES: Record<string, string> = {
+  activo: 'bg-emerald-50 text-emerald-700',
+  pendiente: 'bg-amber-50 text-amber-800',
+  inactivo: 'bg-slate-100 text-slate-600',
+  suspendido: 'bg-red-50 text-red-700',
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const tone = STATUS_TONES[status] ?? 'bg-slate-100 text-slate-600'
+  return (
+    <span className={'inline-flex rounded-lg px-2 py-1 text-xs font-bold ' + tone}>{status}</span>
+  )
+}
+
+function TeacherStatusActions({
+  token,
+  row,
+  onSaved,
+}: {
+  token: TokenProvider
+  row: AdminRow
+  onSaved: () => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null)
+
+  async function run(operation: 'approve-teacher' | 'reject-teacher') {
+    setPending(true)
+    setFeedback(null)
+    try {
+      const result = await request<{ message: string }>(token, '', {
+        operation,
+        uid: row.id,
+      })
+      setFeedback({ message: result.message, error: false })
+      onSaved()
+    } catch (reason) {
+      setFeedback({
+        message: reason instanceof Error ? reason.message : 'No se pudo completar la acción.',
+        error: true,
+      })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {row.status !== 'activo' && (
+        <button
+          type="button"
+          disabled={pending}
+          className="rounded-lg border border-emerald-200 px-2 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+          onClick={() => void run('approve-teacher')}
+        >
+          {row.status === 'pendiente' ? 'Aprobar' : 'Activar'}
+        </button>
+      )}
+      {row.status !== 'inactivo' && (
+        <button
+          type="button"
+          disabled={pending}
+          className="rounded-lg border border-red-200 px-2 py-1 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-60"
+          onClick={() => void run('reject-teacher')}
+        >
+          {row.status === 'pendiente' ? 'Rechazar' : 'Desactivar'}
+        </button>
+      )}
+      {feedback && (
+        <span
+          role={feedback.error ? 'alert' : 'status'}
+          className={
+            'text-xs font-semibold ' + (feedback.error ? 'text-red-700' : 'text-emerald-700')
+          }
+        >
+          {feedback.message}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -256,7 +339,20 @@ function AdminForm({
               <input className={field} name="code" required maxLength={40} />
             </Field>
             <Field label={resource === 'teachers' ? 'Departamento' : 'Programa'}>
-              <input className={field} name="area" required maxLength={120} />
+              {resource === 'teachers' ? (
+                <select className={field} name="area" required defaultValue="">
+                  <option value="" disabled>
+                    Selecciona un departamento
+                  </option>
+                  {TEACHER_DEPARTMENTS.map((department) => (
+                    <option key={department} value={department}>
+                      {department}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input className={field} name="area" required maxLength={120} />
+              )}
             </Field>
           </>
         )}
@@ -833,6 +929,7 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                     <th className="p-2">Registro</th>
                     <th className="p-2">Detalle</th>
                     <th className="p-2">Estado</th>
+                    {resource === 'teachers' && <th className="p-2">Acciones</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -852,8 +949,17 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                       </th>
                       <td className="p-2 text-slate-600">{row.detail}</td>
                       <td className="p-2 text-slate-600">
-                        {[row.role, row.status].filter(Boolean).join(' · ')}
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          {row.role && <span className="text-xs font-semibold">{row.role}</span>}
+                          {row.role && row.status && <span aria-hidden="true">·</span>}
+                          {row.status && <StatusBadge status={row.status} />}
+                        </span>
                       </td>
+                      {resource === 'teachers' && (
+                        <td className="p-2">
+                          <TeacherStatusActions token={token} row={row} onSaved={reset} />
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

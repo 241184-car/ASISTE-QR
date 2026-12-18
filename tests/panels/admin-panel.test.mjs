@@ -438,3 +438,141 @@ test('gestiona horarios por curso con permisos, validaciones y refresco del list
     404,
   )
 })
+
+test('registra docente pendiente, valida su perfil y lo aprueba, rechaza o desactiva', async () => {
+  async function tokenFor(email) {
+    const response = await fetch(
+      'http://' +
+        authHost +
+        '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, returnSecureToken: true }),
+      },
+    )
+    assert.equal(response.status, 200)
+    return (await response.json()).idToken
+  }
+
+  async function createPendingTeacher(label) {
+    const uid = label + '-' + suffix
+    const email = uid + '@asiste.test'
+    await auth.createUser({ uid, email, password, emailVerified: true })
+    await db
+      .collection('users')
+      .doc(uid)
+      .set({
+        uid,
+        email,
+        fullName: 'Docente ' + label,
+        role: 'docente',
+        status: 'pendiente',
+        legacyId: null,
+        emailVerified: true,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      })
+    return { uid, email, token: await tokenFor(email) }
+  }
+
+  const pending = await createPendingTeacher('registro-docente')
+  const profile = await fetch(base + '/api/teacher/profile', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + pending.token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ code: 'DOC-REG-01', department: 'Ingenier??a de Sistemas' }),
+  })
+  assert.equal(profile.status, 201)
+  assert.equal((await profile.json()).created, true)
+
+  const repeated = await fetch(base + '/api/teacher/profile', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + pending.token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ code: 'DOC-REG-01', department: 'ingenieria de sistemas' }),
+  })
+  assert.equal(repeated.status, 200)
+  assert.equal((await repeated.json()).created, false)
+
+  const teacherProfile = await db.collection('teachers').doc(pending.uid).get()
+  assert.equal(teacherProfile.get('department'), 'Ingeniería de Sistemas')
+  assert.equal(teacherProfile.get('status'), 'pendiente')
+  assert.equal((await auth.getUser(pending.uid)).customClaims?.role, undefined)
+
+  const pendingPanel = await fetch(base + '/api/teacher/panel', {
+    headers: { Authorization: 'Bearer ' + pending.token },
+  })
+  assert.equal(pendingPanel.status, 403)
+
+  let page = await call(admin, 'resource=teachers')
+  assert.equal(page.status, 200)
+  let row = page.body.rows.find((item) => item.id === pending.uid)
+  assert.ok(row)
+  assert.equal(row.status, 'pendiente')
+  assert.match(row.detail, /Ingeniería de Sistemas/)
+
+  const approved = await call(admin, '', { operation: 'approve-teacher', uid: pending.uid })
+  assert.equal(approved.status, 200)
+  assert.match(approved.body.message, /aprobado/)
+  assert.equal((await db.collection('users').doc(pending.uid).get()).get('status'), 'activo')
+  assert.equal((await db.collection('teachers').doc(pending.uid).get()).get('status'), 'activo')
+  assert.equal((await auth.getUser(pending.uid)).customClaims?.role, 'docente')
+
+  page = await call(admin, 'resource=teachers')
+  row = page.body.rows.find((item) => item.id === pending.uid)
+  assert.equal(row.status, 'activo')
+
+  const activeToken = await tokenFor(pending.email)
+  const activePanel = await fetch(base + '/api/teacher/panel', {
+    headers: { Authorization: 'Bearer ' + activeToken },
+  })
+  assert.equal(activePanel.status, 200)
+
+  const rejected = await call(admin, '', { operation: 'reject-teacher', uid: pending.uid })
+  assert.equal(rejected.status, 200)
+  assert.match(rejected.body.message, /rechazado o desactivado/)
+  assert.equal((await db.collection('users').doc(pending.uid).get()).get('status'), 'inactivo')
+  assert.equal((await db.collection('teachers').doc(pending.uid).get()).get('status'), 'inactivo')
+  assert.ok(!(await auth.getUser(pending.uid)).customClaims?.role)
+
+  const rejectedToken = await tokenFor(pending.email)
+  const rejectedPanel = await fetch(base + '/api/teacher/panel', {
+    headers: { Authorization: 'Bearer ' + rejectedToken },
+  })
+  assert.equal(rejectedPanel.status, 403)
+
+  const reactivated = await call(admin, '', { operation: 'approve-teacher', uid: pending.uid })
+  assert.equal(reactivated.status, 200)
+  assert.equal((await db.collection('teachers').doc(pending.uid).get()).get('status'), 'activo')
+
+  const rollback = await createPendingTeacher('registro-invalido')
+  const invalidProfile = await fetch(base + '/api/teacher/profile', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + rollback.token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ code: 'DOC-REG-02', department: 'Departamento inventado' }),
+  })
+  assert.equal(invalidProfile.status, 400)
+
+  const invalidArea = await call(admin, '', {
+    operation: 'profile',
+    uid: pending.uid,
+    kind: 'teachers',
+    code: 'DOC-REG-01',
+    area: 'Departamento inventado',
+  })
+  assert.equal(invalidArea.status, 400)
+
+  const mismatch = await call(admin, '', {
+    operation: 'approve-teacher',
+    uid: student.uid,
+  })
+  assert.equal(mismatch.status, 409)
+})

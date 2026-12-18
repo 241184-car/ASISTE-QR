@@ -16,7 +16,14 @@ import {
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { getFirebaseClient } from '@/frontend/lib/firebase/client'
 import { translateAuthError } from '@/frontend/lib/firebase/errors'
+import { resolveTeacherDepartment } from '@/shared/constants/departments'
+import { normalizeText } from '@/shared/text/utf8'
 import { isAppRole, type AppRole } from '@/shared/types/roles'
+import {
+  validateRegistration,
+  type RegistrationInput,
+  type RegistrationRole,
+} from '@/shared/validation/registration'
 
 export type AppProfile = {
   uid: string
@@ -28,6 +35,10 @@ export type AppProfile = {
 }
 
 export type AuthResult = { ok: true } | { ok: false; error: string }
+
+export type RegisterResult =
+  | { ok: true; role: RegistrationRole; status: 'activo' | 'pendiente' }
+  | { ok: false; error: string }
 
 const NOT_CONFIGURED =
   'Firebase no está configurado. Falta completar las variables NEXT_PUBLIC_FIREBASE_* en .env.local.'
@@ -42,28 +53,7 @@ export function validateStudentRegistration(input: {
   code: string
   program: string
 }): string | null {
-  const fullName = input.fullName.trim().replace(/\s+/g, ' ')
-  if (fullName.length < 2 || fullName.length > 120) {
-    return 'Escribe tu nombre completo (entre 2 y 120 caracteres).'
-  }
-  if (!EMAIL_PATTERN.test(input.email.trim())) {
-    return 'El correo no tiene un formato válido.'
-  }
-  const code = input.code.trim()
-  if (code.length === 0 || code.length > 40) {
-    return 'Ingresa tu código institucional (entre 1 y 40 caracteres).'
-  }
-  const program = input.program.trim()
-  if (program.length < 2 || program.length > 120) {
-    return 'Escribe tu programa o carrera (entre 2 y 120 caracteres).'
-  }
-  if (input.password.length < 8 || input.password.length > 128) {
-    return 'La contraseña debe tener entre 8 y 128 caracteres.'
-  }
-  if (input.password !== input.confirmation) {
-    return 'Las contraseñas no coinciden.'
-  }
-  return null
+  return validateRegistration({ ...input, role: 'estudiante' })
 }
 
 export async function loadProfile(uid: string): Promise<AppProfile | null> {
@@ -91,20 +81,25 @@ export async function loadProfile(uid: string): Promise<AppProfile | null> {
   }
 }
 
-export async function registerStudent(input: {
-  fullName: string
-  email: string
-  password: string
-  code: string
-  program: string
-}): Promise<AuthResult> {
+export async function registerAccount(input: RegistrationInput): Promise<RegisterResult> {
+  const validation = validateRegistration(input)
+  if (validation) return { ok: false, error: validation }
+
   const client = getFirebaseClient()
   if (!client) return { ok: false, error: NOT_CONFIGURED }
 
-  const fullName = input.fullName.trim().replace(/\s+/g, ' ')
+  const role: RegistrationRole = input.role === 'docente' ? 'docente' : 'estudiante'
+  const fullName = normalizeText(input.fullName)
   const email = input.email.trim().toLowerCase()
-  const code = input.code.trim()
-  const program = input.program.trim().replace(/\s+/g, ' ')
+  const code = normalizeText(input.code)
+  const program = role === 'estudiante' ? normalizeText(input.program ?? '') : ''
+  const department = role === 'docente' ? resolveTeacherDepartment(input.department) : null
+  if (role === 'docente' && !department) {
+    return { ok: false, error: 'Selecciona un departamento académico válido.' }
+  }
+  // Los docentes se registran pendientes de aprobación administrativa; los
+  // estudiantes quedan activos y solo requieren verificar su correo.
+  const status = role === 'docente' ? 'pendiente' : 'activo'
 
   try {
     const credential = await createUserWithEmailAndPassword(client.auth, email, input.password)
@@ -115,8 +110,8 @@ export async function registerStudent(input: {
         uid: credential.user.uid,
         fullName,
         email,
-        role: 'estudiante' as AppRole,
-        status: 'activo',
+        role,
+        status,
         emailVerified: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -130,17 +125,21 @@ export async function registerStudent(input: {
       }
     }
 
-    // El perfil académico `students/{uid}` lo crea el servidor con Admin SDK
-    // (las Security Rules no permiten escrituras de cliente en esa colección).
-    const profileResponse = await fetch('/api/student/profile', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${await credential.user.getIdToken()}`,
+    // El perfil académico (`students/{uid}` o `teachers/{uid}`) lo crea el
+    // servidor con Admin SDK; las Security Rules no permiten escrituras de
+    // cliente en esas colecciones.
+    const profileResponse = await fetch(
+      role === 'docente' ? '/api/teacher/profile' : '/api/student/profile',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${await credential.user.getIdToken()}`,
+        },
+        body: JSON.stringify(role === 'docente' ? { code, department } : { code, program }),
+        cache: 'no-store',
       },
-      body: JSON.stringify({ code, program }),
-      cache: 'no-store',
-    }).catch(() => null)
+    ).catch(() => null)
     if (!profileResponse?.ok) {
       const body = (await profileResponse?.json().catch(() => null)) as { message?: unknown } | null
       await signOut(client.auth).catch(() => undefined)
@@ -149,16 +148,39 @@ export async function registerStudent(input: {
         error:
           typeof body?.message === 'string'
             ? body.message
-            : 'La cuenta se creó pero no se pudo guardar el perfil académico. Contacta al administrador.',
+            : role === 'docente'
+              ? 'La cuenta se creó pero no se pudo guardar el perfil docente. Contacta al administrador.'
+              : 'La cuenta se creó pero no se pudo guardar el perfil académico. Contacta al administrador.',
       }
     }
 
     await sendEmailVerification(credential.user).catch(() => undefined)
     await signOut(client.auth).catch(() => undefined)
-    return { ok: true }
+    return { ok: true, role, status }
   } catch (error) {
     return { ok: false, error: translateAuthError(error) }
   }
+}
+
+/** Compatibilidad con el flujo anterior, solo para estudiantes. */
+export async function registerStudent(input: {
+  fullName: string
+  email: string
+  password: string
+  code: string
+  program: string
+  confirmation?: string
+}): Promise<RegisterResult> {
+  return registerAccount({
+    fullName: input.fullName,
+    email: input.email,
+    role: 'estudiante',
+    code: input.code,
+    program: input.program,
+    department: '',
+    password: input.password,
+    confirmation: input.confirmation ?? input.password,
+  })
 }
 
 export async function signInApp(email: string, password: string): Promise<AuthResult> {

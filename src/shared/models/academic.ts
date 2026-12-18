@@ -1,6 +1,6 @@
 import type { AppRole } from '@/shared/types/roles'
 
-export const ACCOUNT_STATUSES = ['activo', 'inactivo', 'suspendido'] as const
+export const ACCOUNT_STATUSES = ['activo', 'inactivo', 'suspendido', 'pendiente'] as const
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number]
 
 export const COURSE_STATUSES = ['activo', 'cerrado'] as const

@@ -332,6 +332,102 @@ test('el registro público no puede falsificar el correo', async () => {
   )
 })
 
+test('el registro público crea docentes pendientes de aprobación', async () => {
+  const uid = 'docente-pendiente-1'
+  const email = `${uid}@asiste.test`
+  const db = testEnv
+    .authenticatedContext(uid, {
+      email,
+      email_verified: false,
+    })
+    .firestore()
+
+  await assertSucceeds(
+    setDoc(doc(db, 'users', uid), {
+      uid,
+      fullName: 'Docente Pendiente',
+      email,
+      role: 'docente',
+      status: 'pendiente',
+      emailVerified: false,
+      legacyId: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  )
+})
+
+test('el registro público no puede activar un docente sin aprobación', async () => {
+  const uid = 'docente-activo-1'
+  const email = `${uid}@asiste.test`
+  const db = testEnv
+    .authenticatedContext(uid, {
+      email,
+      email_verified: false,
+    })
+    .firestore()
+
+  await assertFails(
+    setDoc(doc(db, 'users', uid), {
+      uid,
+      fullName: 'Docente Activo',
+      email,
+      role: 'docente',
+      status: 'activo',
+      emailVerified: false,
+      legacyId: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  )
+})
+
+test('el registro público no puede crear administradores ni monitores', async () => {
+  for (const [uid, role, status] of [
+    ['intruso-admin-1', 'administrador', 'activo'],
+    ['intruso-monitor-1', 'monitor', 'pendiente'],
+  ]) {
+    const email = `${uid}@asiste.test`
+    const db = testEnv
+      .authenticatedContext(uid, {
+        email,
+        email_verified: false,
+      })
+      .firestore()
+    await assertFails(
+      setDoc(doc(db, 'users', uid), {
+        uid,
+        fullName: 'Intruso',
+        email,
+        role,
+        status,
+        emailVerified: false,
+        legacyId: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    )
+  }
+})
+
+test('el administrador puede marcar una cuenta como pendiente', async () => {
+  const uid = 'docente-pendiente-admin-1'
+  const email = `${uid}@asiste.test`
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'users', uid), {
+      ...userDoc(uid, 'docente'),
+      email,
+      status: 'pendiente',
+    })
+  })
+  await assertSucceeds(
+    updateDoc(doc(adminDb(), 'users', uid), {
+      status: 'pendiente',
+      updatedAt: serverTimestamp(),
+    }),
+  )
+})
+
 test('el estudiante puede cambiar su nombre', async () => {
   await assertSucceeds(
     updateDoc(doc(studentDb(), 'users', UIDS.student), {

@@ -176,6 +176,28 @@ export default function RouteGuard({
     )
   }
 
+  if (profile.status === 'pendiente') {
+    return (
+      <Notice
+        icon={<ShieldX className="size-6" />}
+        title="Cuenta pendiente de aprobación"
+        message={
+          profile.role === 'docente'
+            ? 'Tu cuenta docente está pendiente de revisión. Un administrador debe aprobarla antes de que puedas acceder a las funciones docentes.'
+            : 'Tu cuenta está pendiente de aprobación por un administrador.'
+        }
+      >
+        <button
+          type="button"
+          onClick={() => void signOutApp()}
+          className="mt-6 w-full rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50"
+        >
+          Cerrar sesión
+        </button>
+      </Notice>
+    )
+  }
+
   if (profile.status !== 'activo') {
     return (
       <Notice

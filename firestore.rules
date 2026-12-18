@@ -37,7 +37,7 @@ service cloud.firestore {
     }
 
     function isKnownStatus(value) {
-      return value in ['activo', 'inactivo', 'suspendido'];
+      return value in ['activo', 'inactivo', 'suspendido', 'pendiente'];
     }
 
     // ---------------------------------------------------------------------
@@ -57,15 +57,19 @@ service cloud.firestore {
 
       allow read: if isSelf() || isAdmin();
 
-      // El registro público solo puede crearse a sí mismo como estudiante.
+      // El registro público solo puede crearse a sí mismo como estudiante
+      // activo o como docente pendiente de aprobación administrativa.
+      // Nunca puede asignarse administrador, monitor ni activar un docente.
       allow create: if isSelf()
         && request.resource.data.uid == userId
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.fullName is string
         && request.resource.data.fullName.size() > 0
         && request.resource.data.fullName.size() <= 120
-        && request.resource.data.role == 'estudiante'
-        && request.resource.data.status == 'activo'
+        && (
+          (request.resource.data.role == 'estudiante' && request.resource.data.status == 'activo')
+          || (request.resource.data.role == 'docente' && request.resource.data.status == 'pendiente')
+        )
         && request.resource.data.emailVerified == false
         && request.resource.data.keys().hasOnly(allowedFields());
 

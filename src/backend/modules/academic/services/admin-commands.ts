@@ -107,6 +107,86 @@ export async function assignUserRole(
   return { uid, role: input.role, status: input.status }
 }
 
+export type TeacherReviewResult = {
+  uid: string
+  status: 'activo' | 'inactivo'
+  changed: boolean
+}
+
+async function setTeacherAccountStatus(
+  actor: ServerActor,
+  rawUid: string,
+  nextStatus: 'activo' | 'inactivo',
+): Promise<TeacherReviewResult> {
+  requireRoles(actor, ADMIN_ONLY)
+  const uid = assertIdPart(rawUid, 'uid')
+  const db = getAdminFirestore()
+  const userRef = db.collection(COLLECTIONS.users).doc(uid)
+  const teacherRef = db.collection(COLLECTIONS.teachers).doc(uid)
+
+  const { changed } = await db.runTransaction(async (transaction) => {
+    const [user, teacher] = await transaction.getAll(userRef, teacherRef)
+    if (!user.exists) notFound('El usuario no existe.')
+    if (user.get('role') !== 'docente') {
+      throw new HttpError(
+        409,
+        'account-role-mismatch',
+        'La cuenta no tiene rol docente; no se puede aprobar ni desactivar como docente.',
+      )
+    }
+    let updated = false
+    if (user.get('status') !== nextStatus) {
+      transaction.update(userRef, {
+        status: nextStatus,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+      updated = true
+    }
+    if (teacher.exists && teacher.get('status') !== nextStatus) {
+      transaction.update(teacherRef, {
+        status: nextStatus,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+      updated = true
+    }
+    return { changed: updated }
+  })
+
+  const auth = getAdminAuth()
+  if (nextStatus === 'activo') {
+    await auth.setCustomUserClaims(uid, { role: 'docente' })
+  } else {
+    // Un docente rechazado o desactivado conserva su perfil histórico, pero
+    // pierde el claim que habilita las reglas de personal hasta nueva revisión.
+    await auth.setCustomUserClaims(uid, null)
+  }
+  await auth.revokeRefreshTokens(uid)
+
+  return { uid, status: nextStatus, changed }
+}
+
+/**
+ * Aprueba a un docente pendiente (o reactiva uno inactivo): activa la cuenta y
+ * su perfil académico, sincroniza el custom claim y revoca tokens previos.
+ */
+export async function approveTeacherAccount(
+  actor: ServerActor,
+  input: { uid: string },
+): Promise<TeacherReviewResult> {
+  return setTeacherAccountStatus(actor, input.uid, 'activo')
+}
+
+/**
+ * Rechaza a un docente pendiente o desactiva uno activo, en la cuenta y en su
+ * perfil docente, retirando el claim de personal.
+ */
+export async function rejectTeacherAccount(
+  actor: ServerActor,
+  input: { uid: string },
+): Promise<TeacherReviewResult> {
+  return setTeacherAccountStatus(actor, input.uid, 'inactivo')
+}
+
 export async function createCourse(
   actor: ServerActor,
   input: {

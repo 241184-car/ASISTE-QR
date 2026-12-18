@@ -31,26 +31,31 @@ export type ServerActor = {
 }
 
 /**
- * El registro público crea `users/{uid}` como estudiante sin poder fijar
- * custom claims, y los cambios de rol del administrador escriben primero el
- * perfil. Reconciliar evita exigir un paso manual con Admin SDK: el documento
- * (solo modificable por el administrador o el servidor) es la fuente del rol
- * y el claim se mantiene alineado para Firestore Security Rules.
+ * El registro público crea `users/{uid}` como estudiante activo o docente
+ * pendiente sin poder fijar custom claims, y los cambios de rol del
+ * administrador escriben primero el perfil. Reconciliar evita exigir un paso
+ * manual con Admin SDK: el documento (solo modificable por el administrador o
+ * el servidor) es la fuente del rol y el claim se mantiene alineado para
+ * Firestore Security Rules. Las cuentas no activas (por ejemplo, docentes
+ * pendientes de aprobación) no reciben custom claim de docente.
  */
 async function reconcileRoleClaim(
   uid: string,
   claimedRole: AppRole | null,
 ): Promise<AppRole | null> {
   let profileRole: AppRole | null = null
+  let active = false
   try {
     const snapshot = await getAdminFirestore().collection(COLLECTIONS.users).doc(uid).get()
     const stored = snapshot.exists ? snapshot.get('role') : null
     profileRole = isAppRole(stored) ? stored : null
+    active = snapshot.exists && snapshot.get('status') === 'activo'
   } catch (error) {
     logServerError('server-auth', error, { uid })
   }
 
   if (!profileRole || profileRole === claimedRole) return claimedRole
+  if (!active) return profileRole
 
   try {
     await getAdminAuth().setCustomUserClaims(uid, { role: profileRole })
