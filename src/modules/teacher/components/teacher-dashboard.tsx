@@ -12,15 +12,11 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react'
-import type { TeacherPanelSnapshot, TeacherSection } from '../teacher-data'
-import {
-  formatRemaining,
-  selectCurrentClass,
-  type CurrentClassPhase,
-} from '../current-class'
-import { DAY_NAMES, formatDateKey, formatLongDateKey, formatTime, dayOfWeek } from '../format'
+import type { TeacherPanelSnapshot, TeacherSection } from '../types'
+import { formatRemaining, selectCurrentClass, type CurrentClassPhase } from '../utils/current-class'
+import { DAY_NAMES, formatDateKey, formatLongDateKey, formatTime, dayOfWeek } from '@/shared/format'
 import { Badge, Card, EmptyState, Metric, StatCard, type Tone } from './ui'
-import { useServerNow } from './use-server-now'
+import { useServerNow } from '@/shared/hooks/use-server-now'
 
 const PHASE_META: Record<CurrentClassPhase, { label: string; tone: Tone }> = {
   activa: { label: 'En curso', tone: 'green' },

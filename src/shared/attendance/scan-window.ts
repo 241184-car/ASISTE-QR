@@ -37,9 +37,7 @@ export function qrWindowPhaseAt(input: {
 }): QrWindowPhase {
   const nowMs = input.now instanceof Date ? input.now.getTime() : new Date(input.now).getTime()
   const startsMs =
-    input.startsAt instanceof Date
-      ? input.startsAt.getTime()
-      : new Date(input.startsAt).getTime()
+    input.startsAt instanceof Date ? input.startsAt.getTime() : new Date(input.startsAt).getTime()
   if (!Number.isFinite(nowMs) || !Number.isFinite(startsMs)) return 'closed'
   if (nowMs < startsMs) return 'not-started'
   const effectiveClose = effectiveQrCloseMs(input.registrationClosesAt, input.closesAt)

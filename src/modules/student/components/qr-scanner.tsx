@@ -12,13 +12,13 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '@/modules/authentication/components/auth-provider'
-import { formatTime } from '@/modules/teacher/format'
-import type { QrLocationInput, QrScanResponse } from '@/modules/attendance/attendance-data'
+import { formatTime } from '@/shared/format'
+import type { QrLocationInput, QrScanResponse } from '@/modules/attendance/types'
 import {
   AttendanceRequestError,
   submitQrScan,
 } from '@/modules/attendance/services/attendance-client'
-import type { StudentQrSessionView } from '../student-data'
+import type { StudentQrSessionView } from '../types'
 
 type ScannerState = 'starting' | 'scanning' | 'sending' | 'success' | 'error'
 
@@ -26,12 +26,9 @@ type BarcodeDetectorLike = {
   detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>>
 }
 
-type BarcodeDetectorConstructor = new (options?: {
-  formats?: string[]
-}) => BarcodeDetectorLike
+type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => BarcodeDetectorLike
 
-const QR_TOKEN_PATTERN =
-  /^AQ1\.[0-9a-z]{1,12}\.[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.[A-Za-z0-9_-]{43}$/
+const QR_TOKEN_PATTERN = /^AQ1\.[0-9a-z]{1,12}\.[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.[A-Za-z0-9_-]{43}$/
 
 function readBrowserLocation(): Promise<QrLocationInput | undefined> {
   return new Promise((resolve) => {
@@ -302,9 +299,7 @@ export function QrScanner({
           {state === 'error' && (
             <div className="rounded-2xl border border-amber-100 bg-amber-50 p-5 text-center">
               <AlertTriangle className="mx-auto size-9 text-amber-600" />
-              <h3 className="mt-2 text-base font-extrabold text-amber-900">
-                No se pudo registrar
-              </h3>
+              <h3 className="mt-2 text-base font-extrabold text-amber-900">No se pudo registrar</h3>
               <p className="mt-1 text-sm leading-6 text-amber-800">{error}</p>
               <div className="mt-4 grid gap-2 sm:grid-cols-2">
                 <button

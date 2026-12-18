@@ -1,7 +1,7 @@
 import 'server-only'
 import ExcelJS from 'exceljs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import type { AttendanceReportData } from '../attendance-report-data'
+import type { AttendanceReportData } from '../types'
 
 function addTable(
   workbook: ExcelJS.Workbook,

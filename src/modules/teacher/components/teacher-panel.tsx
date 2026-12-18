@@ -16,9 +16,9 @@ import {
 } from 'lucide-react'
 import { useAuth } from '@/modules/authentication/components/auth-provider'
 import { signOutApp } from '@/modules/authentication/services/auth-client'
-import type { TeacherPanelSnapshot, TeacherSection } from '../teacher-data'
+import type { TeacherPanelSnapshot, TeacherSection } from '../types'
 import { fetchTeacherPanel, type TokenProvider } from '../services/teacher-client'
-import { initials } from '../format'
+import { initials } from '@/shared/format'
 import TeacherDashboard from './teacher-dashboard'
 import { CoursesSection, SchedulesSection, StudentsSection } from './teacher-academics'
 import { SessionsSection } from './teacher-attendance'
@@ -103,9 +103,7 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
           setSnapshot(next)
           setError('')
         } catch (reason) {
-          setError(
-            reason instanceof Error ? reason.message : 'No se pudo cargar el panel docente.',
-          )
+          setError(reason instanceof Error ? reason.message : 'No se pudo cargar el panel docente.')
         } finally {
           setLoading(false)
           setRefreshing(false)
@@ -308,11 +306,7 @@ export default function TeacherPanel({ token }: { token: TokenProvider }) {
                 />
               )}
               {section === 'resumen' && (
-                <TeacherDashboard
-                  snapshot={snapshot}
-                  onNavigate={navigate}
-                  onShowQr={showQr}
-                />
+                <TeacherDashboard snapshot={snapshot} onNavigate={navigate} onShowQr={showQr} />
               )}
               {section === 'cursos' && <CoursesSection snapshot={snapshot} />}
               {section === 'estudiantes' && <StudentsSection snapshot={snapshot} />}

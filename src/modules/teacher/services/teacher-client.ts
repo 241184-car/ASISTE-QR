@@ -1,10 +1,6 @@
 'use client'
 
-import type {
-  TeacherActionResponse,
-  TeacherPanelSnapshot,
-  TeacherSessionDetail,
-} from '../teacher-data'
+import type { TeacherActionResponse, TeacherPanelSnapshot, TeacherSessionDetail } from '../types'
 
 export type TokenProvider = () => Promise<string>
 

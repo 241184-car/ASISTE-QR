@@ -10,8 +10,8 @@ import {
   ShieldCheck,
   UserRound,
 } from 'lucide-react'
-import type { StudentPanelSnapshot } from '../student-data'
-import { formatDateKey } from '@/modules/teacher/format'
+import type { StudentPanelSnapshot } from '../types'
+import { formatDateKey } from '@/shared/format'
 import { Badge, Card, EmptyState } from '@/modules/teacher/components/ui'
 import { Avatar, InfoRow, isoDateKey } from './student-ui'
 

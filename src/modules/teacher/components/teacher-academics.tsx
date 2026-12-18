@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from 'react'
 import { BookOpen, CalendarDays, GraduationCap, SearchX } from 'lucide-react'
-import type { TeacherPanelSnapshot } from '../teacher-data'
-import { DAY_NAMES, formatDateKey } from '../format'
+import type { TeacherPanelSnapshot } from '../types'
+import { DAY_NAMES, formatDateKey } from '@/shared/format'
 import { Badge, Card, EmptyState, FilterSelect, SearchField } from './ui'
 
 export function CoursesSection({ snapshot }: { snapshot: TeacherPanelSnapshot }) {

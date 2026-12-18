@@ -2,13 +2,13 @@
 
 import { useMemo, useState } from 'react'
 import { CalendarCheck2, ClipboardCheck, Clock3, SearchX, ShieldCheck, UserX } from 'lucide-react'
-import type { StudentPanelSnapshot } from '../student-data'
+import type { StudentPanelSnapshot } from '../types'
 import {
   ATTENDANCE_STATUS_LABELS,
   SESSION_STATUS_LABELS,
   formatDateKey,
   formatTime,
-} from '@/modules/teacher/format'
+} from '@/shared/format'
 import { Badge, Card, EmptyState, FilterSelect, SearchField } from '@/modules/teacher/components/ui'
 
 const ORIGIN_LABELS: Record<string, string> = {

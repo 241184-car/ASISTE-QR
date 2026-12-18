@@ -12,14 +12,8 @@ import {
   TrendingUp,
   UserX,
 } from 'lucide-react'
-import type { StudentPanelSnapshot, StudentSection } from '../student-data'
-import {
-  DAY_NAMES,
-  formatDateKey,
-  formatLongDateKey,
-  formatTime,
-  dayOfWeek,
-} from '@/modules/teacher/format'
+import type { StudentPanelSnapshot, StudentSection } from '../types'
+import { DAY_NAMES, formatDateKey, formatLongDateKey, formatTime, dayOfWeek } from '@/shared/format'
 import { Badge, Card, EmptyState, Metric, StatCard } from '@/modules/teacher/components/ui'
 import { AttendanceDonut, DistributionBar, isoDateKey } from './student-ui'
 

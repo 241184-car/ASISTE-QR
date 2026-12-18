@@ -39,7 +39,7 @@ import {
 } from '@/shared/models/collections'
 import { assertIdPart } from '@/shared/models/ids'
 import { isAccountStatus } from '@/shared/models/academic'
-import type { AdminPageData, AdminResource, AdminRow } from '../admin-data'
+import type { AdminPageData, AdminResource, AdminRow } from '../types'
 
 export async function verifyPanelAdministrator(request: Request): Promise<ServerActor> {
   const actor = await verifyRequestActor(request, { checkRevoked: true })

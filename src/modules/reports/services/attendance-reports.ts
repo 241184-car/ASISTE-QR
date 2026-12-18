@@ -37,7 +37,7 @@ import type {
   AttendanceReportRosterRow,
   AttendanceReportSession,
   AttendanceReportStatus,
-} from '../attendance-report-data'
+} from '../types'
 
 const STAFF = ['administrador', 'docente'] as const
 const MAX_REPORT_SESSIONS = 500

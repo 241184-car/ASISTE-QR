@@ -10,6 +10,7 @@
 ## Límites del proyecto
 
 - Las rutas viven en `src/app/(frontend)`. La interfaz por dominio vive en `src/modules`.
+- Cada módulo usa `components/` para interfaz, `services/` para lógica y acceso a datos, `types.ts` para sus contratos y `utils/` para funciones puras locales. Los modelos y reglas compartidas viven en `src/shared/`.
 - Mantén las reglas académicas puras y las pruebas de sus límites. Cuando se incorpore Firebase, prueba también que los accesos fuera de rol o ámbito se denieguen.
 - Los datos de demostración deben identificarse y quedar aislados de los datos reales.
 - Conserva la integración de diseño en `.figma` y los esquemas históricos en `src/migrations`.

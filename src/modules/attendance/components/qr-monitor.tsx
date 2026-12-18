@@ -11,19 +11,15 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import type { QrTokenResponse } from '@/modules/attendance/attendance-data'
-import type {
-  MonitorSessionView,
-  MonitorSnapshot,
-  MonitorTramo,
-} from '@/modules/attendance/monitor-data'
+import type { QrTokenResponse } from '@/modules/attendance/types'
+import type { MonitorSessionView, MonitorSnapshot, MonitorTramo } from '@/modules/attendance/types'
 import {
   AttendanceRequestError,
   requestQrToken,
   type QrTokenProvider,
 } from '@/modules/attendance/services/attendance-client'
 import { qrWindowPhaseAt, effectiveQrCloseMs } from '@/shared/attendance/scan-window'
-import { useServerNow } from '@/modules/teacher/components/use-server-now'
+import { useServerNow } from '@/shared/hooks/use-server-now'
 
 const POLL_MS = 20_000
 

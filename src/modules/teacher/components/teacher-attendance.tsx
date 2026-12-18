@@ -12,11 +12,7 @@ import {
   StopCircle,
   X,
 } from 'lucide-react'
-import type {
-  TeacherPanelSnapshot,
-  TeacherSessionDetail,
-  TeacherSessionView,
-} from '../teacher-data'
+import type { TeacherPanelSnapshot, TeacherSessionDetail, TeacherSessionView } from '../types'
 import {
   fetchTeacherSession,
   runTeacherAction,
@@ -29,7 +25,7 @@ import {
   dayOfWeek,
   formatDateKey,
   formatTime,
-} from '../format'
+} from '@/shared/format'
 import { Badge, Card, EmptyState, ErrorBanner, FilterSelect, SearchField } from './ui'
 
 type Notice = { tone: 'ok' | 'error'; message: string }
@@ -357,9 +353,9 @@ export function SessionsSection({
           <div className="border-t border-slate-200 p-4">
             <p className="mb-4 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">
               Las sesiones abiertas manualmente quedan con{' '}
-              <code className="font-mono text-xs">automaticallyPrepared: false</code> y no se cierran
-              solas: debes cerrarlas tú. El sistema prepara y cierra automáticamente las sesiones
-              según el horario vigente.
+              <code className="font-mono text-xs">automaticallyPrepared: false</code> y no se
+              cierran solas: debes cerrarlas tú. El sistema prepara y cierra automáticamente las
+              sesiones según el horario vigente.
             </p>
             {activeSchedules.length === 0 ? (
               <EmptyState

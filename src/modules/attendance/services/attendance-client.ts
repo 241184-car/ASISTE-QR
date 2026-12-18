@@ -1,6 +1,6 @@
 'use client'
 
-import type { QrLocationInput, QrScanResponse, QrTokenResponse } from '../attendance-data'
+import type { QrLocationInput, QrScanResponse, QrTokenResponse } from '../types'
 
 export type QrTokenProvider = () => Promise<string>
 

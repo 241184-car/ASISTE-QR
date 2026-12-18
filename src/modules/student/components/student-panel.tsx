@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '@/modules/authentication/components/auth-provider'
 import { signOutApp } from '@/modules/authentication/services/auth-client'
-import type { StudentPanelSnapshot, StudentSection } from '../student-data'
+import type { StudentPanelSnapshot, StudentSection } from '../types'
 import { fetchStudentPanel, type TokenProvider } from '../services/student-client'
 import StudentDashboard from './student-dashboard'
 import { CoursesSection } from './student-academics'

@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { initials } from '@/modules/teacher/format'
+import { initials } from '@/shared/format'
 
 export function AttendanceDonut({
   value,

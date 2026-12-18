@@ -27,7 +27,7 @@ import type {
 } from '@/shared/models/scheduling'
 import type { AppRole } from '@/shared/types/roles'
 import { QR_TOKEN_VERSION, QR_WINDOW_SECONDS, verifyQrToken } from '@/shared/qr/token'
-import type { QrScanResponse } from '../attendance-data'
+import type { QrScanResponse } from '../types'
 import { readAttendanceWindowSettings } from './attendance-settings'
 import {
   assertQrLocationAllowed,
@@ -111,7 +111,11 @@ async function assertScheduleOccurrence(
   const schedule = mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
   if (!schedule) scheduleConflict('El horario de la sesión tiene datos inválidos.')
   if (schedule.courseId !== session.courseId) {
-    throw new HttpError(409, 'session-mismatch', 'La sesión ya no coincide con el horario del curso.')
+    throw new HttpError(
+      409,
+      'session-mismatch',
+      'La sesión ya no coincide con el horario del curso.',
+    )
   }
   if (
     versionsSnapshot.size > MAX_VERSIONS_PER_SCHEDULE ||
@@ -134,11 +138,7 @@ async function assertScheduleOccurrence(
     return version
   })
   if (!versions.some((version) => version.version === 1)) {
-    const legacy = mapLegacyScheduleVersion(
-      schedule.id,
-      scheduleSnapshot.data(),
-      course.teacherUid,
-    )
+    const legacy = mapLegacyScheduleVersion(schedule.id, scheduleSnapshot.data(), course.teacherUid)
     if (!legacy) scheduleConflict('El horario legado no puede convertirse en una versión válida.')
     versions.push(legacy)
   }
@@ -220,8 +220,7 @@ async function consumeRateLimit(uid: string, now: Date): Promise<void> {
     if (snapshot.exists) {
       const data = snapshot.data() ?? {}
       const started = data.windowStartedAt
-      const startedMs =
-        started instanceof Timestamp ? started.toMillis() : Number.NaN
+      const startedMs = started instanceof Timestamp ? started.toMillis() : Number.NaN
       const elapsed = nowMs - startedMs
       if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < RATE_WINDOW_MS) {
         windowStartedMs = startedMs
@@ -231,10 +230,7 @@ async function consumeRateLimit(uid: string, now: Date): Promise<void> {
 
     const next = count + 1
     if (next > RATE_MAX_ATTEMPTS) {
-      const retryAfter = Math.max(
-        1,
-        Math.ceil((windowStartedMs + RATE_WINDOW_MS - nowMs) / 1000),
-      )
+      const retryAfter = Math.max(1, Math.ceil((windowStartedMs + RATE_WINDOW_MS - nowMs) / 1000))
       throw new HttpError(
         429,
         'rate-limited',
@@ -296,9 +292,7 @@ export async function scanQrAttendance(
   const db = getAdminFirestore()
 
   return db.runTransaction(async (transaction) => {
-    const sessionSnap = await transaction.get(
-      db.collection(COLLECTIONS.sessions).doc(sessionId),
-    )
+    const sessionSnap = await transaction.get(db.collection(COLLECTIONS.sessions).doc(sessionId))
     if (!sessionSnap.exists) {
       throw new HttpError(404, 'not-found', 'La sesión no existe.')
     }
@@ -352,9 +346,7 @@ export async function scanQrAttendance(
     }
 
     const enrollmentSnap = await transaction.get(
-      db
-        .collection(COLLECTIONS.enrollments)
-        .doc(enrollmentDocId(session.courseId, actor.uid)),
+      db.collection(COLLECTIONS.enrollments).doc(enrollmentDocId(session.courseId, actor.uid)),
     )
     if (!enrollmentSnap.exists) {
       throw new HttpError(403, 'not-enrolled', 'No estás matriculado en este curso.')
@@ -367,10 +359,7 @@ export async function scanQrAttendance(
     ) {
       throw new HttpError(409, 'conflict', 'La matrícula del curso tiene datos inválidos.')
     }
-    if (
-      enrollment.status !== 'activo' ||
-      !isEnrollmentActiveAt(enrollment, serverNow)
-    ) {
+    if (enrollment.status !== 'activo' || !isEnrollmentActiveAt(enrollment, serverNow)) {
       throw new HttpError(
         403,
         'not-enrolled',

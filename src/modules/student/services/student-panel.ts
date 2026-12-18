@@ -50,7 +50,7 @@ import type {
   StudentQrSessionView,
   StudentScheduleView,
   StudentStats,
-} from '../student-data'
+} from '../types'
 
 const STUDENT: readonly ['estudiante'] = ['estudiante']
 const MAX_ENROLLMENTS = 100

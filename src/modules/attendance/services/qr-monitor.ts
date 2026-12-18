@@ -13,7 +13,7 @@ import type { Occurrence } from '@/shared/attendance/occurrences'
 import { COLLECTIONS } from '@/shared/models/collections'
 import type { Course } from '@/shared/models/academic'
 import type { AppRole } from '@/shared/types/roles'
-import type { MonitorSessionView, MonitorSnapshot, MonitorTramo } from '../monitor-data'
+import type { MonitorSessionView, MonitorSnapshot, MonitorTramo } from '../types'
 import { readAttendanceWindowSettings } from './attendance-settings'
 import { readQrLocationConfig } from './qr-location'
 

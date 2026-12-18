@@ -1,16 +1,52 @@
 # Arquitectura de ASISTE QR
 
+## Organización del código
+
+El proyecto separa presentación, dominio e infraestructura:
+
+```text
+src/
+  app/                  Rutas, layouts y Route Handlers de Next.js
+    (frontend)/         Pantallas y estilos
+    api/                Endpoints por dominio
+  lib/                  Infraestructura compartida (Firebase, observabilidad, sitio)
+  migrations/           Esquemas históricos conservados (no se editan)
+  modules/              Código por dominio académico
+    academic/           Servicios de horarios, sesiones, matrículas y comandos
+    admin/              Panorama y gestión administrativa
+    attendance/         Asistencia, QR y Monitor QR
+    authentication/     Sesión, registro y recuperación
+    reports/            Reportes, exportaciones y correcciones
+    student/            Panel estudiante
+    teacher/            Panel docente
+  shared/               Modelos, reglas puras y utilidades sin estado
+tests/
+  unit/                 Pruebas puras sin emuladores
+  server/               Servicios y operaciones contra Firestore Emulator
+  rules/                Seguridad de Firestore
+  panels/               Integración de los paneles
+  qr/                   Flujo QR completo con emuladores y Next.js
+```
+
+En cada módulo, `components/` contiene interfaz cliente, `services/` contiene
+acceso a datos y lógica de servidor o cliente, `types.ts` define los contratos
+de vista del dominio y `utils/` agrupa funciones puras del módulo. Los modelos y
+las reglas puras compartidas viven en `src/shared/`; la utilidad de formato
+compartida está en `src/shared/format.ts` y el reloj de servidor para cuentas
+atrás en `src/shared/hooks/use-server-now.ts`.
+
 ## Aplicación actual
 
-| Ruta o directorio                      | Responsabilidad                                                                                                               |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `src/app/(frontend)/`                  | Rutas, layout, metadatos y estilos de Next.js                                                                                 |
-| `src/modules/`                         | Autenticación, administración, docentes, estudiantes, cursos, matrículas, sesiones, asistencia, QR, reportes y notificaciones |
-| `src/shared/`                          | Roles y reglas puras de tiempo, QR y asistencia                                                                               |
-| `src/lib/firebase/client.ts`           | Inicialización bajo demanda del SDK web de Firebase                                                                           |
-| `functions/`                           | Directorio previsto para el código de Cloud Functions                                                                         |
-| `.figma/`, `src/lib/site-*`, `public/` | Integración de diseño, metadatos configurables y recursos                                                                     |
-| `tests/`                               | Pruebas unitarias, de reglas, servidor, paneles y QR                                                                          |
+| Ruta o directorio                      | Responsabilidad                                                                                       |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `src/app/(frontend)/`                  | Rutas, layout, metadatos y estilos de Next.js                                                         |
+| `src/app/api/`                         | Route Handlers de administración, docentes, estudiantes, horarios, QR y reportes                      |
+| `src/modules/`                         | Autenticación, administración, docentes, estudiantes, asistencia, QR, reportes y servicios académicos |
+| `src/shared/`                          | Roles, modelos y reglas puras de tiempo, QR y asistencia                                              |
+| `src/lib/firebase/client.ts`           | Inicialización bajo demanda del SDK web de Firebase                                                   |
+| `functions/`                           | Directorio previsto para el código de Cloud Functions                                                 |
+| `.figma/`, `src/lib/site-*`, `public/` | Integración de diseño, metadatos configurables y recursos                                             |
+| `tests/`                               | Pruebas unitarias, de reglas, servidor, paneles y flujo QR                                            |
 
 Las rutas componen las pantallas. La Fase 1 conecta Authentication con Firestore para el registro público como estudiante, la verificación de correo, la sesión persistente y las guardas por rol. La Fase 2 aporta los modelos, reglas y comandos de Firestore.
 

@@ -114,10 +114,7 @@ function sameResolvedOccurrence(current: Occurrence, expected: Occurrence): bool
   )
 }
 
-async function prepareOneOccurrence(
-  expected: Occurrence,
-  now: Date,
-): Promise<PreparationOutcome> {
+async function prepareOneOccurrence(expected: Occurrence, now: Date): Promise<PreparationOutcome> {
   const db = getAdminFirestore()
   const id = sessionDocId(expected.scheduleId, expected.dateKey)
   if (id !== expected.sessionKey) {

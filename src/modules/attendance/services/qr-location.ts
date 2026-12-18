@@ -1,6 +1,6 @@
 import 'server-only'
 import { HttpError } from '@/lib/firebase/server-auth'
-import type { QrLocationInput, QrLocationStatus } from '../attendance-data'
+import type { QrLocationInput, QrLocationStatus } from '../types'
 
 export type QrLocationConfig = {
   latitude: number

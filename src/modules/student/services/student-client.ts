@@ -1,10 +1,6 @@
 'use client'
 
-import type {
-  StudentActionResponse,
-  StudentEnrollResponse,
-  StudentPanelSnapshot,
-} from '../student-data'
+import type { StudentActionResponse, StudentEnrollResponse, StudentPanelSnapshot } from '../types'
 
 export type TokenProvider = () => Promise<string>
 

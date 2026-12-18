@@ -49,7 +49,7 @@ import type {
   TeacherSessionView,
   TeacherStats,
   TeacherStudentView,
-} from '../teacher-data'
+} from '../types'
 
 const TEACHER: readonly ['docente'] = ['docente']
 const MAX_COURSES = 100
@@ -385,27 +385,25 @@ export async function readTeacherPanel(actor: ServerActor): Promise<TeacherPanel
         a.startTime.localeCompare(b.startTime),
     )
 
-  const occurrenceViews: TeacherOccurrenceView[] = dayOccurrences.occurrences.map(
-    (occurrence) => {
-      const course = courseMap.get(occurrence.courseId)
-      return {
-        sessionKey: occurrence.sessionKey,
-        scheduleId: occurrence.scheduleId,
-        courseId: occurrence.courseId,
-        courseCode: course?.code ?? occurrence.courseId,
-        courseName: course?.name ?? 'Curso',
-        dateKey: occurrence.dateKey,
-        startsAt: occurrence.startsAt.toISOString(),
-        endsAt: occurrence.endsAt.toISOString(),
-        presentUntil: occurrence.presentUntil.toISOString(),
-        registrationClosesAt: occurrence.registrationClosesAt.toISOString(),
-        classroom: occurrence.classroom,
-        status: occurrence.status,
-        source: occurrence.source,
-        cancellationReason: occurrence.cancellationReason ?? null,
-      }
-    },
-  )
+  const occurrenceViews: TeacherOccurrenceView[] = dayOccurrences.occurrences.map((occurrence) => {
+    const course = courseMap.get(occurrence.courseId)
+    return {
+      sessionKey: occurrence.sessionKey,
+      scheduleId: occurrence.scheduleId,
+      courseId: occurrence.courseId,
+      courseCode: course?.code ?? occurrence.courseId,
+      courseName: course?.name ?? 'Curso',
+      dateKey: occurrence.dateKey,
+      startsAt: occurrence.startsAt.toISOString(),
+      endsAt: occurrence.endsAt.toISOString(),
+      presentUntil: occurrence.presentUntil.toISOString(),
+      registrationClosesAt: occurrence.registrationClosesAt.toISOString(),
+      classroom: occurrence.classroom,
+      status: occurrence.status,
+      source: occurrence.source,
+      cancellationReason: occurrence.cancellationReason ?? null,
+    }
+  })
 
   const sessionViews: TeacherSessionView[] = sessions.map((session) =>
     buildSessionView(

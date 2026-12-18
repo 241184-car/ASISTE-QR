@@ -198,7 +198,7 @@ por usuario y fecha, usuarios por rol/estado y perfiles por estado.
 
 - `pnpm emulators` inicia Auth (9099) y Firestore (8080) con el proyecto
   `demo-asiste-qr`.
-- `pnpm test:rules` ejecuta `tests/firestore-rules.test.mjs` en el emulador.
+- `pnpm test:rules` ejecuta `tests/rules/firestore-rules.test.mjs` en el emulador.
 - `pnpm test:server` prueba comandos académicos, persistencia de horarios,
   consulta de ocurrencias, preparación, ausencias, correcciones, reportes y
   exportaciones con el emulador;

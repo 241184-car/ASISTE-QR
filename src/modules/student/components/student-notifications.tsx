@@ -11,9 +11,9 @@ import {
   Megaphone,
   SearchX,
 } from 'lucide-react'
-import type { StudentPanelSnapshot } from '../student-data'
+import type { StudentPanelSnapshot } from '../types'
 import { runStudentAction, type TokenProvider } from '../services/student-client'
-import { formatDateKey, formatTime } from '@/modules/teacher/format'
+import { formatDateKey, formatTime } from '@/shared/format'
 import {
   Badge,
   Card,

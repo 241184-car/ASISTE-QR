@@ -12,9 +12,9 @@ import {
   SearchX,
   UserRound,
 } from 'lucide-react'
-import type { StudentPanelSnapshot } from '../student-data'
+import type { StudentPanelSnapshot } from '../types'
 import { enrollInCourse, type TokenProvider } from '../services/student-client'
-import { DAY_NAMES, formatDateKey } from '@/modules/teacher/format'
+import { DAY_NAMES, formatDateKey } from '@/shared/format'
 import { Badge, Card, EmptyState, FilterSelect, SearchField } from '@/modules/teacher/components/ui'
 import { isoDateKey } from './student-ui'
 

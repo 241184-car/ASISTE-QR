@@ -10,12 +10,8 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react'
-import type {
-  StudentPanelSnapshot,
-  StudentQrAvailability,
-  StudentQrSessionView,
-} from '../student-data'
-import { DAY_NAMES, dayOfWeek, formatDateKey, formatTime } from '@/modules/teacher/format'
+import type { StudentPanelSnapshot, StudentQrAvailability, StudentQrSessionView } from '../types'
+import { DAY_NAMES, dayOfWeek, formatDateKey, formatTime } from '@/shared/format'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
 import { Badge, Card, EmptyState } from '@/modules/teacher/components/ui'
 import { QrScanner } from './qr-scanner'
@@ -91,8 +87,7 @@ export function QrSection({
       }),
     [now, snapshot.activeSessions],
   )
-  const windowSeconds =
-    snapshot.settings?.qrWindowSeconds ?? ATTENDANCE_DEFAULTS.qrLifetimeSeconds
+  const windowSeconds = snapshot.settings?.qrWindowSeconds ?? ATTENDANCE_DEFAULTS.qrLifetimeSeconds
 
   const todayKey = snapshot.todayKey
   const weekday = dayOfWeek(todayKey)
@@ -236,7 +231,9 @@ export function QrSection({
 
                 <button
                   type="button"
-                  disabled={session.availability !== 'presente' && session.availability !== 'tardanza'}
+                  disabled={
+                    session.availability !== 'presente' && session.availability !== 'tardanza'
+                  }
                   onClick={() => setScanSession(session)}
                   className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1769AA] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#12558a] disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -257,8 +254,8 @@ export function QrSection({
         <div className="flex items-start gap-3 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs leading-5 text-slate-600">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-[#1769AA]" />
           <p>
-            El token QR se firma por franjas de {windowSeconds} segundos y se valida en el
-            servidor junto con tu matrícula, la sesión y la ventana de puntualidad.
+            El token QR se firma por franjas de {windowSeconds} segundos y se valida en el servidor
+            junto con tu matrícula, la sesión y la ventana de puntualidad.
           </p>
         </div>
         <div className="flex items-start gap-3 rounded-2xl border border-slate-100 bg-white px-4 py-3 text-xs leading-5 text-slate-600 shadow-sm">

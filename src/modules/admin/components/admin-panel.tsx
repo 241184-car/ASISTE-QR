@@ -16,7 +16,7 @@ import { useAuth } from '@/modules/authentication/components/auth-provider'
 import { signOutApp } from '@/modules/authentication/services/auth-client'
 import { LIMA_DAY_NAMES } from '@/shared/attendance/rules'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
-import type { AdminPageData, AdminResource, AdminRow } from '../admin-data'
+import type { AdminPageData, AdminResource, AdminRow } from '../types'
 import AttendanceReportsPanel from '@/modules/reports/components/attendance-reports-panel'
 import { QrMonitor } from '@/modules/attendance/components/qr-monitor'
 

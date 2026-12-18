@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { HttpError } from '@/lib/firebase/server-auth'
-import { isAdminResource } from '@/modules/admin/admin-data'
+import { isAdminResource } from '@/modules/admin/types'
 import {
   readAdminPage,
   runAdminPanelCommand,

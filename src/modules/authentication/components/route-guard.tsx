@@ -116,9 +116,7 @@ export default function RouteGuard({
               setPending(true)
               setNotice('')
               void resendVerification()
-                .then((result) =>
-                  setNotice(result.ok ? 'Correo reenviado.' : result.error),
-                )
+                .then((result) => setNotice(result.ok ? 'Correo reenviado.' : result.error))
                 .finally(() => setPending(false))
             }}
             className="w-full rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"

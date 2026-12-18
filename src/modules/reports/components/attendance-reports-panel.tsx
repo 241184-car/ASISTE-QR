@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { AttendanceReportData, AttendanceReportFilters } from '../attendance-report-data'
+import type { AttendanceReportData, AttendanceReportFilters } from '../types'
 
 type TokenProvider = () => Promise<string>
 type CourseOption = { id: string; label: string; period: string }
@@ -557,9 +557,9 @@ export default function AttendanceReportsPanel({
         {report && (
           <p className="self-center text-xs text-slate-500">
             Reporte generado{' '}
-            {new Date(report.generatedAt).toLocaleString('es-PE', { timeZone: 'America/Lima' })}.
-            El sistema también genera ausencias automáticamente al procesar sesiones cerradas
-            mediante el tick programado; este botón permite adelantarlas o reintentarlas.
+            {new Date(report.generatedAt).toLocaleString('es-PE', { timeZone: 'America/Lima' })}. El
+            sistema también genera ausencias automáticamente al procesar sesiones cerradas mediante
+            el tick programado; este botón permite adelantarlas o reintentarlas.
           </p>
         )}
       </div>
