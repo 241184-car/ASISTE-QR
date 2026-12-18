@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { HttpError, verifyRequestActor } from '@/lib/firebase/server-auth'
+import { HttpError, verifyRequestActor } from '@/backend/lib/firebase/server-auth'
 
 export const dynamic = 'force-dynamic'
 

@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server'
-import { getAdminFirestore } from '@/lib/firebase/admin'
+import { getAdminFirestore } from '@/backend/lib/firebase/admin'
 import {
   HttpError,
   requireRoles,
   requireVerifiedEmail,
   verifyRequestActor,
-} from '@/lib/firebase/server-auth'
-import { readOccurrencesForDate } from '@/modules/academic/services/occurrence-queries'
+} from '@/backend/lib/firebase/server-auth'
+import { readOccurrencesForDate } from '@/backend/modules/academic/services/occurrence-queries'
 import { COLLECTIONS } from '@/shared/models/collections'
 
 export const runtime = 'nodejs'

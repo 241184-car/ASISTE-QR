@@ -10,8 +10,8 @@ import {
   openSession,
   regenerateEnrollmentCode,
   assignUserRole,
-} from '../../src/modules/academic/services/admin-commands.ts'
-import { HttpError } from '../../src/lib/firebase/server-auth.ts'
+} from '../../src/backend/modules/academic/services/admin-commands.ts'
+import { HttpError } from '../../src/backend/lib/firebase/server-auth.ts'
 
 /**
  * Pruebas de las operaciones privilegiadas contra el emulador.

@@ -6,7 +6,7 @@ import {
   parseServiceAccountJson,
   readServiceAccountFromEnv,
   ServiceAccountError,
-} from '../../src/lib/firebase/service-account.ts'
+} from '../../src/backend/lib/firebase/service-account.ts'
 
 // Clave ficticia: estas pruebas solo validan normalización y forma PEM.
 const PEM =

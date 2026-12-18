@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
-import { HttpError } from '@/lib/firebase/server-auth'
-import { scanQrAttendance } from '@/modules/attendance/services/qr-scan'
-import { verifyPanelStudent } from '@/modules/student/services/student-panel'
+import { HttpError } from '@/backend/lib/firebase/server-auth'
+import { scanQrAttendance } from '@/backend/modules/attendance/services/qr-scan'
+import { verifyPanelStudent } from '@/backend/modules/student/services/student-panel'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

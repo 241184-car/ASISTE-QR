@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { deleteApp, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore, Timestamp } from 'firebase-admin/firestore'
-import { EMULATOR_QR_SECRET } from '../../src/shared/qr/emulator-secret.ts'
-import { createQrToken } from '../../src/shared/qr/token.ts'
+import { EMULATOR_QR_SECRET } from '../../src/backend/qr/emulator-secret.ts'
+import { createQrToken } from '../../src/backend/qr/token.ts'
 import { scheduleExceptionDocId } from '../../src/shared/models/ids.ts'
 
 const projectId = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID

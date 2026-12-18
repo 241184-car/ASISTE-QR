@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
-import { HttpError } from '@/lib/firebase/server-auth'
-import { logServerError } from '@/lib/observability'
-import { enrollWithCode } from '@/modules/student/services/student-enrollment'
-import { verifyPanelStudent } from '@/modules/student/services/student-panel'
+import { HttpError } from '@/backend/lib/firebase/server-auth'
+import { logServerError } from '@/backend/lib/observability'
+import { enrollWithCode } from '@/backend/modules/student/services/student-enrollment'
+import { verifyPanelStudent } from '@/backend/modules/student/services/student-panel'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

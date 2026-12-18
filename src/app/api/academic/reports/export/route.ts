@@ -1,13 +1,13 @@
-import { HttpError } from '@/lib/firebase/server-auth'
+import { HttpError } from '@/backend/lib/firebase/server-auth'
 import {
   createAttendancePdf,
   createAttendanceWorkbook,
-} from '@/modules/reports/services/attendance-exports'
+} from '@/backend/modules/reports/services/attendance-exports'
 import {
   parseAttendanceReportFilters,
   readAttendanceReport,
-} from '@/modules/reports/services/attendance-reports'
-import { verifyAttendanceReportActor } from '@/modules/reports/services/report-auth'
+} from '@/backend/modules/reports/services/attendance-reports'
+import { verifyAttendanceReportActor } from '@/backend/modules/reports/services/report-auth'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

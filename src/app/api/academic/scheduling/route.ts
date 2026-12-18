@@ -1,16 +1,16 @@
 import { NextResponse } from 'next/server'
-import { getAdminFirestore } from '@/lib/firebase/admin'
+import { getAdminFirestore } from '@/backend/lib/firebase/admin'
 import {
   HttpError,
   requireRoles,
   requireVerifiedEmail,
   verifyRequestActor,
-} from '@/lib/firebase/server-auth'
+} from '@/backend/lib/firebase/server-auth'
 import {
   createAcademicCalendarEntry,
   createScheduleException,
   createScheduleVersion,
-} from '@/modules/academic/services/schedule-commands'
+} from '@/backend/modules/academic/services/schedule-commands'
 import { COLLECTIONS } from '@/shared/models/collections'
 
 export const runtime = 'nodejs'

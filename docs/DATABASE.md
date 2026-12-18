@@ -1,6 +1,6 @@
 # Modelo de datos de ASISTE QR (Firestore)
 
-Implementado en la Fase 2. Los tipos viven en `src/shared/models/` y la capa de acceso en `src/modules/academic/services/`.
+Implementado en la Fase 2. Los tipos viven en `src/shared/models/` y la capa de acceso en `src/backend/modules/academic/services/`.
 
 ## Colecciones
 
@@ -32,7 +32,7 @@ reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 
 - El rol efectivo proviene del custom claim `role` del token
   (`request.auth.token.role`), que es lo que leen las Security Rules. Al
-  verificar cada petición, `src/lib/firebase/server-auth.ts` reconcilia el
+  verificar cada petición, `src/backend/lib/firebase/server-auth.ts` reconcilia el
   claim con `users/{uid}.role` (documento que solo el administrador o el
   servidor pueden modificar): si faltaba —caso del registro público— o quedó
   obsoleto, lo actualiza con `setCustomUserClaims` y aplica el rol del perfil.
@@ -60,7 +60,7 @@ reglas de seguridad puedan autorizar consultas sin `get()` por documento.
 
 ## Operaciones críticas
 
-`src/modules/academic/services/admin-commands.ts` implementa, con transacciones:
+`src/backend/modules/academic/services/admin-commands.ts` implementa, con transacciones:
 
 - `assignUserRole` — administrador; actualiza el documento y luego los claims.
 - `createCourse` — administrador; genera o normaliza un `enrollmentCode` único

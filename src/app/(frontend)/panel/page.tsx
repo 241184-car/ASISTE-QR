@@ -1,5 +1,5 @@
-import RouteGuard from '@/modules/authentication/components/route-guard'
-import PanelContent from '@/modules/admin/components/panel-content'
+import RouteGuard from '@/frontend/modules/authentication/components/route-guard'
+import PanelContent from '@/frontend/modules/admin/components/panel-content'
 
 export default function PanelPage() {
   return (

@@ -4,7 +4,7 @@ import {
   ENROLLMENT_CODE_LENGTH,
   generateEnrollmentCode,
   normalizeEnrollmentCode,
-} from '../../src/modules/academic/services/enrollment-code.ts'
+} from '../../src/backend/modules/academic/services/enrollment-code.ts'
 
 test('normaliza el código de matrícula a mayúsculas sin espacios ni guiones', () => {
   assert.equal(normalizeEnrollmentCode('  abc-234 '), 'ABC234')

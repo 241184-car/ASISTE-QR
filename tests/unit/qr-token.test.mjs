@@ -8,7 +8,7 @@ import {
   decodeQrSecret,
   qrSlotState,
   verifyQrToken,
-} from '../../src/shared/qr/token.ts'
+} from '../../src/backend/qr/token.ts'
 
 const secret = Buffer.alloc(32, 7).toString('base64')
 const otherSecret = Buffer.alloc(32, 9).toString('base64')

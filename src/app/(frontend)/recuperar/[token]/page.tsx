@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import ResetPasswordForm from '@/modules/authentication/components/reset-password-form'
+import ResetPasswordForm from '@/frontend/modules/authentication/components/reset-password-form'
 
 export const metadata: Metadata = {
   title: 'Restablecer contraseña | ASISTE QR',

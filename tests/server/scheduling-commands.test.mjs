@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 import { deleteApp, initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
-import { HttpError } from '../../src/lib/firebase/server-auth.ts'
+import { HttpError } from '../../src/backend/lib/firebase/server-auth.ts'
 import {
   createAcademicCalendarEntry,
   createSchedule,
@@ -11,7 +11,7 @@ import {
   deleteSchedule,
   setScheduleStatus,
   updateSchedule,
-} from '../../src/modules/academic/services/schedule-commands.ts'
+} from '../../src/backend/modules/academic/services/schedule-commands.ts'
 import { COLLECTIONS } from '../../src/shared/models/collections.ts'
 import { scheduleExceptionDocId, scheduleVersionDocId } from '../../src/shared/models/ids.ts'
 

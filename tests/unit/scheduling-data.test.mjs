@@ -7,8 +7,8 @@ import {
   mapScheduleAuditEntry,
   mapScheduleExceptionRecord,
   mapScheduleVersion,
-} from '../../src/modules/academic/services/mappers.ts'
-import { prepareOccurrenceInputs } from '../../src/modules/academic/services/occurrence-input.ts'
+} from '../../src/backend/modules/academic/services/mappers.ts'
+import { prepareOccurrenceInputs } from '../../src/backend/modules/academic/services/occurrence-input.ts'
 import { scheduleExceptionDocId, scheduleVersionDocId } from '../../src/shared/models/ids.ts'
 
 const stamp = new Date('2026-12-01T12:00:00Z')

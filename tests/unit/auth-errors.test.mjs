@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { FirebaseError } from 'firebase/app'
-import { translateAuthError } from '../../src/lib/firebase/errors.ts'
+import { translateAuthError } from '../../src/frontend/lib/firebase/errors.ts'
 
 const INVALID_CONFIG =
   'La configuración de Firebase del sitio no es válida. Contacta al administrador.'

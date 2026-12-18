@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server'
-import { HttpError } from '@/lib/firebase/server-auth'
+import { HttpError } from '@/backend/lib/firebase/server-auth'
 import {
   readStudentPanel,
   runStudentCommand,
   verifyPanelStudent,
-} from '@/modules/student/services/student-panel'
+} from '@/backend/modules/student/services/student-panel'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

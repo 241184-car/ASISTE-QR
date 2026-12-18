@@ -1,4 +1,4 @@
-import LoginForm from '@/modules/authentication/components/login-form'
+import LoginForm from '@/frontend/modules/authentication/components/login-form'
 
 export default function LoginPage() {
   return (

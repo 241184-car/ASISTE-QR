@@ -5,7 +5,7 @@ import {
   formatRemaining,
   occurrencePhase,
   selectCurrentClass,
-} from '../../src/modules/teacher/utils/current-class.ts'
+} from '../../src/frontend/modules/teacher/utils/current-class.ts'
 
 function occurrence(overrides = {}) {
   return {

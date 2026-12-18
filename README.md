@@ -39,20 +39,37 @@ pnpm emulators:demo
 
 ```text
 src/
-  app/                  Rutas, layouts y Route Handlers de Next.js
-    (frontend)/         Pantallas y estilos
-    api/                Endpoints por dominio
-  lib/                  Infraestructura compartida (Firebase, observabilidad, sitio)
+  app/                  Rutas de Next.js: solo conecta páginas y endpoints
+    (frontend)/         Pantallas y estilos (páginas delgadas)
+    api/                Route Handlers (endpoints delgados)
+  backend/              Todo lo que se ejecuta en el servidor
+    lib/                Firebase Admin, autenticación, observabilidad
+    qr/                 Firma y verificación de tokens QR
+    modules/            Lógica de negocio y acceso a Firestore
+      academic/         Horarios, sesiones, matrículas y comandos
+      admin/            Servicios del panel administrador
+      attendance/       Asistencia, QR, monitor y tareas automáticas
+      reports/          Reportes, exportaciones y auditoría
+      student/          Servicios del panel estudiante
+      teacher/          Servicios del panel docente
+  frontend/             Todo lo que se ejecuta en el navegador
+    lib/                SDK web de Firebase y ajustes visuales del sitio
+    hooks/              Hooks de cliente (reloj del servidor)
+    utils/              Utilidades de formato para la interfaz
+    modules/            Componentes y clientes HTTP por dominio
+      admin/            Panel administrador
+      attendance/       Monitor QR
+      authentication/   Login, registro, recuperación y sesión
+      reports/          Panel de reportes
+      student/          Panel estudiante y escáner QR
+      teacher/          Panel docente
+  shared/               Contratos y reglas puras usados por ambos
+    contracts/          Tipos de vista y respuestas por dominio
+    models/             Modelos de Firestore
+    attendance/         Reglas puras de tiempo, asistencia y ocurrencias
+    constants/          Valores predeterminados compartidos
+    types/              Roles de la aplicación
   migrations/           Esquemas históricos conservados (no se editan)
-  modules/              Código por dominio académico
-    admin/              Panorama y gestión administrativa
-    attendance/         Asistencia, QR y Monitor QR
-    authentication/     Sesión, registro y recuperación
-    academic/           Servicios de horarios, sesiones, matrículas y comandos
-    reports/            Reportes, exportaciones y correcciones
-    student/            Panel estudiante
-    teacher/            Panel docente
-  shared/               Modelos, reglas puras y utilidades sin estado
 tests/
   unit/                 Pruebas puras sin emuladores
   server/               Servicios y operaciones contra Firestore Emulator
@@ -61,10 +78,12 @@ tests/
   qr/                   Flujo QR completo con emuladores y Next.js
 ```
 
-Cada módulo sigue la misma convención: `components/` contiene interfaz cliente,
-`services/` contiene acceso a datos y lógica de servidor o cliente, `types.ts`
-define los contratos de vista del dominio y `utils/` agrupa funciones puras del
-módulo. Las reglas reutilizables y los modelos de Firestore viven en `src/shared/`.
+Las dependencias van en una sola dirección: `frontend/` y `backend/` usan
+`shared/`, pero nunca se importan entre sí. `app/` es el pegamento de Next.js:
+las páginas montan componentes de `frontend/` y los endpoints llaman servicios
+de `backend/`. Dentro de cada bloque, `modules/<dominio>/components/` guarda la
+interfaz, `services/` la lógica y el acceso a datos, y `contracts/` en
+`shared/` los tipos que cruzan del servidor al navegador.
 
 ## Documentación
 

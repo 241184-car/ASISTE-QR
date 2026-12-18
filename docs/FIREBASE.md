@@ -3,7 +3,7 @@
 ## Estado del repositorio
 
 - Proyecto: `asiste-qr-35ddb`. El alias está en `.firebaserc`.
-- `src/lib/firebase/client.ts` inicializa Authentication, Firestore, Storage y el cliente de Functions bajo demanda. Devuelve `null` en servidor o si falta configuración pública.
+- `src/frontend/lib/firebase/client.ts` inicializa Authentication, Firestore, Storage y el cliente de Functions bajo demanda. Devuelve `null` en servidor o si falta configuración pública.
 - Los emuladores se activan con `NEXT_PUBLIC_FIREBASE_USE_EMULATORS=true` (Auth 9099, Firestore 8080, Storage 9199) y no consumen cuota real.
 - `firestore.rules` ya protege `users/{uid}`: alta pública solo como `estudiante`, lectura propia o de administrador, y cambios de rol reservados al administrador.
 - `storage.rules` continúa denegando todo hasta la fase de archivos.
@@ -79,21 +79,21 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
 
 - El modelo completo está en `src/shared/models/` y documentado en
   [DATABASE.md](DATABASE.md).
-- `src/lib/firebase/admin.ts` inicializa `firebase-admin` solo en servidor. Acepta
+- `src/backend/lib/firebase/admin.ts` inicializa `firebase-admin` solo en servidor. Acepta
   la cuenta de servicio como JSON (`FIREBASE_SERVICE_ACCOUNT_JSON`, plano o
   "stringificado") o separada en `FIREBASE_CLIENT_EMAIL` + `FIREBASE_PRIVATE_KEY`,
   normaliza claves con `\n` escapados y detecta el emulador automáticamente. Los
   errores de inicialización se registran con `[firebase-admin]` antes de fallar.
 - Los errores del servidor se registran con mensaje, stack y causa mediante
-  `src/lib/observability.ts`; nunca se responde un 500 silencioso.
-- `src/lib/firebase/server-auth.ts` verifica el ID token, toma el rol del custom
+  `src/backend/lib/observability.ts`; nunca se responde un 500 silencioso.
+- `src/backend/lib/firebase/server-auth.ts` verifica el ID token, toma el rol del custom
   claim `role` y lo reconcilia con `users/{uid}.role` cuando el claim falta o
   quedó obsoleto; nunca confía en datos enviados por el cliente.
 - Para habilitar un administrador en producción basta con editar en Firestore
   Console el campo `role` de su documento `users/{uid}` a `administrador` (con
   `status: "activo"` y correo verificado). La siguiente petición sincroniza el
   custom claim automáticamente; no hace falta ejecutar scripts con Admin SDK.
-- `src/modules/academic/services/admin-commands.ts` concentra las mutaciones
+- `src/backend/modules/academic/services/admin-commands.ts` concentra las mutaciones
   privilegiadas con transacciones y verificación explícita de rol y ámbito.
 - `firestore.rules` cubre las colecciones: lectura acotada por rol y
   relación académica, escritura del cliente denegada en catálogo, matrículas,
@@ -104,7 +104,7 @@ Primero se prueban accesos y denegaciones en los emuladores. Las operaciones sen
 
 ## Fase 4: QR dinámico
 
-- `src/shared/qr/token.ts` implementa el token determinista
+- `src/backend/qr/token.ts` implementa el token determinista
   `AQ1.<franjaBase36>.<sesión>.<HMAC>` con HMAC-SHA256, comparación en tiempo
   constante y rechazo estricto de franjas anteriores o futuras.
 - `POST /api/attendance/qr/token` lo emite el docente propietario o un

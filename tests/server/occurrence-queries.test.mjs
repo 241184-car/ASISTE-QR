@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 import { deleteApp, initializeApp } from 'firebase-admin/app'
 import { getFirestore, Timestamp } from 'firebase-admin/firestore'
-import { HttpError } from '../../src/lib/firebase/server-auth.ts'
-import { readOccurrencesForDate } from '../../src/modules/academic/services/occurrence-queries.ts'
+import { HttpError } from '../../src/backend/lib/firebase/server-auth.ts'
+import { readOccurrencesForDate } from '../../src/backend/modules/academic/services/occurrence-queries.ts'
 import { COLLECTIONS } from '../../src/shared/models/collections.ts'
 import {
   scheduleExceptionDocId,

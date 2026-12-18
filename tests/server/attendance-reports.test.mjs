@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
-import { getAdminApp, getAdminFirestore } from '../../src/lib/firebase/admin.ts'
-import { HttpError } from '../../src/lib/firebase/server-auth.ts'
-import { correctAttendanceStatus } from '../../src/modules/attendance/services/attendance-corrections.ts'
-import { generateSessionAbsences } from '../../src/modules/attendance/services/automatic-absences.ts'
+import { getAdminApp, getAdminFirestore } from '../../src/backend/lib/firebase/admin.ts'
+import { HttpError } from '../../src/backend/lib/firebase/server-auth.ts'
+import { correctAttendanceStatus } from '../../src/backend/modules/attendance/services/attendance-corrections.ts'
+import { generateSessionAbsences } from '../../src/backend/modules/attendance/services/automatic-absences.ts'
 import {
   createAttendancePdf,
   createAttendanceWorkbook,
-} from '../../src/modules/reports/services/attendance-exports.ts'
+} from '../../src/backend/modules/reports/services/attendance-exports.ts'
 import {
   parseAttendanceReportFilters,
   readAttendanceReport,
-} from '../../src/modules/reports/services/attendance-reports.ts'
+} from '../../src/backend/modules/reports/services/attendance-reports.ts'
 import {
   COLLECTIONS,
   ATTENDANCE_SETTINGS_DOC,

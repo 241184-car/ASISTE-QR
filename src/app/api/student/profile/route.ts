@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
-import { HttpError, verifyRequestActor } from '@/lib/firebase/server-auth'
-import { logServerError } from '@/lib/observability'
-import { createOwnStudentProfile } from '@/modules/student/services/student-profile'
+import { HttpError, verifyRequestActor } from '@/backend/lib/firebase/server-auth'
+import { logServerError } from '@/backend/lib/observability'
+import { createOwnStudentProfile } from '@/backend/modules/student/services/student-profile'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

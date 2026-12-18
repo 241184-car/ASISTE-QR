@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
-import { HttpError } from '@/lib/firebase/server-auth'
-import { isAdminResource } from '@/modules/admin/types'
+import { HttpError } from '@/backend/lib/firebase/server-auth'
+import { isAdminResource } from '@/shared/contracts/admin'
 import {
   readAdminPage,
   runAdminPanelCommand,
   verifyPanelAdministrator,
-} from '@/modules/admin/services/admin-panel'
+} from '@/backend/modules/admin/services/admin-panel'
 
 export const runtime = 'nodejs'
 

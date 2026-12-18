@@ -1,15 +1,15 @@
 import { NextResponse } from 'next/server'
-import { HttpError } from '@/lib/firebase/server-auth'
+import { HttpError } from '@/backend/lib/firebase/server-auth'
 import {
   correctAttendanceStatus,
   type CorrectAttendanceInput,
-} from '@/modules/attendance/services/attendance-corrections'
-import { generateSessionAbsences } from '@/modules/attendance/services/automatic-absences'
+} from '@/backend/modules/attendance/services/attendance-corrections'
+import { generateSessionAbsences } from '@/backend/modules/attendance/services/automatic-absences'
 import {
   parseAttendanceReportFilters,
   readAttendanceReport,
-} from '@/modules/reports/services/attendance-reports'
-import { verifyAttendanceReportActor } from '@/modules/reports/services/report-auth'
+} from '@/backend/modules/reports/services/attendance-reports'
+import { verifyAttendanceReportActor } from '@/backend/modules/reports/services/report-auth'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'

@@ -1,9 +1,9 @@
 import React from 'react'
 import type { Metadata } from 'next'
 import Script from 'next/script'
-import { AuthProvider } from '@/modules/authentication/components/auth-provider'
-import { BodyCustomCode, renderHeadCustomCode } from '@/lib/site-custom-code'
-import { siteSettings, sanitizeHtmlAttribute } from '@/lib/site-settings'
+import { AuthProvider } from '@/frontend/modules/authentication/components/auth-provider'
+import { BodyCustomCode, renderHeadCustomCode } from '@/frontend/lib/site-custom-code'
+import { siteSettings, sanitizeHtmlAttribute } from '@/frontend/lib/site-settings'
 import './styles.css'
 
 const defaultTitle = 'ASISTE QR | UNAMBA'
