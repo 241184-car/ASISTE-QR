@@ -9,7 +9,7 @@
 
 ## Límites del proyecto
 
-- Las rutas viven en `src/app/(frontend)` y los endpoints en `src/app/api`. La interfaz por dominio vive en `src/frontend/modules` y los servicios de servidor en `src/backend/modules`.
+- Las rutas viven en `src/app` y los endpoints en `src/app/api`. La interfaz por dominio vive en `src/frontend/modules` y los servicios de servidor en `src/backend/modules`.
 - `frontend/` y `backend/` nunca se importan entre sí: ambos comparten únicamente `src/shared/` (`contracts/`, `models/`, reglas puras). Dentro de cada bloque, `components/` es interfaz, `services/` es lógica y acceso a datos, y `contracts/` define los tipos que cruzan del servidor al navegador.
 - Mantén las reglas académicas puras y las pruebas de sus límites. Cuando se incorpore Firebase, prueba también que los accesos fuera de rol o ámbito se denieguen.
 - Los datos de demostración deben identificarse y quedar aislados de los datos reales.

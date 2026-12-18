@@ -5,7 +5,7 @@ export default {
     'tsconfig.json',
     'src/migrations/**',
     // Archivos gestionados por Figma.
-    'src/app/(frontend)/.figma/**',
+    'src/app/.figma/**',
     '.figma/**',
   ],
   printWidth: 100,

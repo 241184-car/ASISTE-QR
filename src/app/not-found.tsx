@@ -2,7 +2,7 @@ import Link from 'next/link'
 
 /**
  * Custom not-found page for the frontend.
- * This renders when `notFound()` is called from any page in the (frontend) route group.
+ * This renders when `notFound()` is called from any page of the app.
  *
  * Customize this component to match your app's design and provide helpful navigation.
  */

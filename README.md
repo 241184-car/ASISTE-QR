@@ -40,8 +40,8 @@ pnpm emulators:demo
 ```text
 src/
   app/                  Rutas de Next.js: solo conecta páginas y endpoints
-    (frontend)/         Pantallas y estilos (páginas delgadas)
     api/                Route Handlers (endpoints delgados)
+    login/ panel/ ...   Pantallas y estilos (páginas delgadas)
   backend/              Todo lo que se ejecuta en el servidor
     lib/                Firebase Admin, autenticación, observabilidad
     qr/                 Firma y verificación de tokens QR
