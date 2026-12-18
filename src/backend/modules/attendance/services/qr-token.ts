@@ -4,7 +4,7 @@ import { HttpError, requireRoles, type ServerActor } from '@/backend/lib/firebas
 import { mapClassSession, mapCourse } from '@/backend/modules/academic/services/mappers'
 import { readOccurrencesForDate } from '@/backend/modules/academic/services/occurrence-queries'
 import { advanceAutomaticallyPreparedSession } from '@/backend/modules/academic/services/session-preparation'
-import { attendanceWindow, classifyAttendance } from '@/shared/attendance/rules'
+import { attendanceWindow, classifyAttendance, limaDateParts } from '@/shared/attendance/rules'
 import { COLLECTIONS } from '@/shared/models/collections'
 import { assertIdPart } from '@/shared/models/ids'
 import type { ClassSession } from '@/shared/models/academic'
@@ -15,7 +15,7 @@ import { readAttendanceWindowSettings } from './attendance-settings'
 import { readQrLocationConfig } from './qr-location'
 import { getQrTokenSecret } from './qr-secret'
 
-const QR_STAFF: readonly AppRole[] = ['administrador', 'docente']
+const QR_STAFF: readonly AppRole[] = ['administrador', 'docente', 'monitor']
 
 function safeId(value: unknown, label: string): string {
   if (typeof value !== 'string' || value.length === 0) {
@@ -73,16 +73,18 @@ async function assertScheduledSession(
 
 /**
  * Emite el token QR de una sesión activa. Puede hacerlo el docente propietario
- * del curso o un administrador activo. En ambos casos el servidor comprueba el
- * estado persistido, la ventana de asistencia y, para sesiones automáticas, el
- * horario vigente.
+ * del curso, un administrador activo o el rol de sala `monitor`, que no tiene
+ * un ámbito docente propio. En todos los casos el servidor comprueba el estado
+ * persistido, la ventana de asistencia en `America/Lima` y, para sesiones
+ * automáticas, el horario vigente.
  */
 export async function issueQrToken(
   actor: ServerActor,
   body: Record<string, unknown>,
 ): Promise<QrTokenResponse> {
   const role = requireRoles(actor, QR_STAFF)
-  const isAdministrator = role === 'administrador'
+  const hasGlobalScope = role === 'administrador' || role === 'monitor'
+  const isMonitor = role === 'monitor'
 
   const sessionId = safeId(body.sessionId, 'sesión')
   const db = getAdminFirestore()
@@ -92,7 +94,7 @@ export async function issueQrToken(
   const session = sessionSnapshot.exists
     ? mapClassSession(sessionSnapshot.id, sessionSnapshot.data())
     : null
-  if (!session || (!isAdministrator && session.teacherUid !== actor.uid)) {
+  if (!session || (!hasGlobalScope && session.teacherUid !== actor.uid)) {
     throw new HttpError(404, 'not-found', 'La sesión no existe o no pertenece a tus cursos.')
   }
   const courseSnapshot = await db.collection(COLLECTIONS.courses).doc(session.courseId).get()
@@ -103,7 +105,7 @@ export async function issueQrToken(
   if (session.teacherUid !== course.teacherUid) {
     throw new HttpError(409, 'session-mismatch', 'La sesión no coincide con el curso asignado.')
   }
-  if (!isAdministrator && course.teacherUid !== actor.uid) {
+  if (!hasGlobalScope && course.teacherUid !== actor.uid) {
     throw new HttpError(403, 'forbidden', 'El curso no está asignado a tu cuenta.')
   }
   if (course.status !== 'activo') {
@@ -111,6 +113,13 @@ export async function issueQrToken(
   }
 
   const serverNow = new Date()
+  if (isMonitor && session.dateKey !== limaDateParts(serverNow).dateKey) {
+    throw new HttpError(
+      409,
+      'session-closed',
+      'El monitor de sala solo puede emitir QR para sesiones activas de la fecha actual en America/Lima.',
+    )
+  }
   const { presentMinutes, lateMinutes, qrWindowSeconds } = await readAttendanceWindowSettings()
   const classification = classifyAttendance(
     session.startsAt,

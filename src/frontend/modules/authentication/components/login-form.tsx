@@ -18,7 +18,7 @@ export default function LoginForm() {
 
   useEffect(() => {
     if (!loading && user && profile && user.emailVerified) {
-      router.replace('/panel')
+      router.replace(profile.role === 'monitor' ? '/monitor' : '/panel')
     }
   }, [loading, profile, router, user])
 

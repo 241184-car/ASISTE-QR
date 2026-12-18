@@ -9,6 +9,7 @@ const roleLabels: Record<AppRole, string> = {
   administrador: 'Administrador general',
   docente: 'Docente',
   estudiante: 'Estudiante',
+  monitor: 'Monitor de sala',
 }
 
 export default function SessionSummary() {

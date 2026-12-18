@@ -21,7 +21,7 @@ import type {
 import { readAttendanceWindowSettings } from './attendance-settings'
 import { readQrLocationConfig } from './qr-location'
 
-const QR_STAFF: readonly AppRole[] = ['administrador', 'docente']
+const QR_STAFF: readonly AppRole[] = ['administrador', 'docente', 'monitor']
 const BATCH_SIZE = 100
 
 type RawCourse = {
@@ -98,7 +98,9 @@ export async function readQrMonitor(
   }
 
   const dateKey = limaDateParts(now).dateKey
-  if (role === 'administrador') await prepareAllSessions(now)
+  // El monitor de sala no pertenece a un docente: igual que el administrador,
+  // proyecta todas las sesiones vigentes del día en America/Lima.
+  if (role === 'administrador' || role === 'monitor') await prepareAllSessions(now)
   else await prepareTeacherSessions(actor, now)
 
   const [day, settings] = await Promise.all([
@@ -106,7 +108,10 @@ export async function readQrMonitor(
     readAttendanceWindowSettings(),
   ])
 
-  const occurrences = day.occurrences.filter((occurrence) => occurrence.status !== 'cancelada')
+  const occurrences = day.occurrences.filter(
+    (occurrence) =>
+      occurrence.status !== 'cancelada' && (role !== 'monitor' || occurrence.status === 'activa'),
+  )
   const courseIds = [...new Set(occurrences.map((occurrence) => occurrence.courseId))]
   const courses = await readCoursesByIds(courseIds)
 

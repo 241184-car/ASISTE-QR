@@ -143,7 +143,7 @@ function SessionSchedule({ session }: { session: MonitorSessionView }) {
   )
 }
 
-export function QrMonitor({ token }: { token: QrTokenProvider }) {
+export function QrMonitor({ token, kiosk = false }: { token: QrTokenProvider; kiosk?: boolean }) {
   const [snapshot, setSnapshot] = useState<MonitorSnapshot | null>(null)
   const [monitorError, setMonitorError] = useState('')
   const [monitorLoading, setMonitorLoading] = useState(false)
@@ -278,14 +278,17 @@ export function QrMonitor({ token }: { token: QrTokenProvider }) {
   const nextOccurrence = snapshot?.nextOccurrence ?? null
 
   return (
-    <div className="space-y-5">
+    <div className={kiosk ? 'mx-auto max-w-5xl space-y-6' : 'space-y-5'}>
       <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-extrabold text-[#102A43]">Monitor QR autónomo</h2>
+            <h2 className="text-lg font-extrabold text-[#102A43]">
+              {kiosk ? 'Monitor QR de sala' : 'Monitor QR autónomo'}
+            </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Sigue los horarios de {snapshot?.timezone ?? 'America/Lima'} y renueva el código solo
-              mientras una clase está en su ventana de registro. Sondeo automático cada 20 s.
+              {kiosk ? 'Modo proyección · ' : ''}Sigue los horarios de{' '}
+              {snapshot?.timezone ?? 'America/Lima'} y renueva el código solo mientras una clase
+              está en su ventana de registro. Sondeo automático cada 20 s.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -342,7 +345,7 @@ export function QrMonitor({ token }: { token: QrTokenProvider }) {
 
       {snapshot && active.length === 0 && (
         <section className="space-y-4">
-          <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-10 text-center shadow-sm">
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-10 text-center shadow-sm sm:py-14">
             <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-slate-50 text-slate-400 ring-1 ring-slate-200">
               <CalendarClock className="size-7" aria-hidden="true" />
             </span>
@@ -482,7 +485,7 @@ export function QrMonitor({ token }: { token: QrTokenProvider }) {
                     <div className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
                       <QRCodeSVG
                         value={qr.token}
-                        size={232}
+                        size={kiosk ? 300 : 232}
                         level="M"
                         marginSize={2}
                         bgColor="#ffffff"

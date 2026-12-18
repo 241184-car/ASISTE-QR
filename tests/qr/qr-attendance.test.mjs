@@ -49,6 +49,10 @@ let teacher
 let otherTeacher
 let admin
 let inactiveAdmin
+let monitor
+let inactiveMonitor
+let reconciledMonitor
+let forgedMonitor
 let emptyTeacher
 let studentMain
 let studentLate
@@ -79,6 +83,7 @@ const ids = {
   windowClosed: 'sesion-qr-ventana-' + suffix,
   blockEnd: 'sesion-qr-bloque-' + suffix,
   other: 'sesion-qr-ajena-' + suffix,
+  otherDate: 'sesion-qr-otra-fecha-' + suffix,
   geo: 'sesion-qr-geo-' + suffix,
   enforce: 'sesion-qr-enforce-' + suffix,
   concurrent: 'sesion-qr-concurrente-' + suffix,
@@ -98,11 +103,11 @@ const movedSessionId = scheduleIds.moved + '_' + today.dateKey
 const holidaySessionId = scheduleIds.holiday + '_' + today.dateKey
 const noLongerSessionId = scheduleIds.noLonger + '_' + today.dateKey
 
-async function seedAccount(role, label, status = 'activo') {
+async function seedAccount(role, label, status = 'activo', claimRole = role) {
   const uid = label + '-' + suffix
   const email = uid + '@asiste.test'
   await auth.createUser({ uid, email, password, emailVerified: true })
-  await auth.setCustomUserClaims(uid, { role })
+  await auth.setCustomUserClaims(uid, { role: claimRole })
   await db.collection('users').doc(uid).set({
     uid,
     email,
@@ -167,7 +172,7 @@ function seedSession(id, options) {
       courseId: options.courseId,
       scheduleId: options.scheduleId ?? 'horario-' + id,
       teacherUid: options.teacherUid,
-      dateKey: today.dateKey,
+      dateKey: options.dateKey ?? today.dateKey,
       startsAt,
       closesAt,
       status: options.status ?? 'activa',
@@ -275,6 +280,21 @@ function monitorCall(account) {
   }))
 }
 
+function apiCall(account, path, options = {}) {
+  const { method = 'GET', body } = options
+  return fetch(base + path, {
+    method,
+    headers: {
+      ...(account && { Authorization: 'Bearer ' + account.token }),
+      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+    },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  }).then(async (response) => ({
+    status: response.status,
+    body: await response.json().catch(() => null),
+  }))
+}
+
 async function waitForServer() {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     try {
@@ -329,6 +349,10 @@ before(async () => {
     otherTeacher,
     admin,
     inactiveAdmin,
+    monitor,
+    inactiveMonitor,
+    reconciledMonitor,
+    forgedMonitor,
     emptyTeacher,
     studentMain,
     studentLate,
@@ -351,6 +375,10 @@ before(async () => {
     seedAccount('docente', 'docente-qr-ajeno'),
     seedAccount('administrador', 'admin-qr'),
     seedAccount('administrador', 'admin-qr-inactivo', 'inactivo'),
+    seedAccount('monitor', 'monitor-qr'),
+    seedAccount('monitor', 'monitor-qr-inactivo', 'inactivo'),
+    seedAccount('monitor', 'monitor-qr-reconciliado', 'activo', 'estudiante'),
+    seedAccount('estudiante', 'estudiante-qr-falso-monitor', 'activo', 'monitor'),
     seedAccount('docente', 'docente-qr-sin-cursos'),
     seedAccount('estudiante', 'estudiante-qr-principal'),
     seedAccount('estudiante', 'estudiante-qr-tarde'),
@@ -580,6 +608,12 @@ before(async () => {
       startsAt: at(-2),
       scheduleId: scheduleIds.noLonger,
     }),
+    seedSession(ids.otherDate, {
+      courseId,
+      teacherUid: teacher.uid,
+      startsAt: at(-2),
+      dateKey: yesterdayKey,
+    }),
   ])
 
   await db.collection('settings').doc('attendance').set({
@@ -702,6 +736,135 @@ test('el monitor QR exige personal activo y respeta el ámbito por rol', async (
     const adminTokenForScheduled = await tokenCall(admin, otherScheduledSessionId)
     assert.equal(adminTokenForScheduled.status, 200)
   }
+})
+
+test('valida el rol monitor desde el claim reconciliado y rechaza cuentas inactivas o estudiantes', async () => {
+  assert.equal((await monitorCall(inactiveMonitor)).status, 403)
+  assert.equal((await tokenCall(inactiveMonitor, ids.active)).status, 403)
+  assert.equal((await monitorCall(forgedMonitor)).status, 403)
+  assert.equal((await tokenCall(forgedMonitor, ids.active)).status, 403)
+  assert.equal((await monitorCall(studentMain)).status, 403)
+  assert.equal((await tokenCall(studentMain, ids.active)).status, 403)
+
+  const reconciled = await monitorCall(reconciledMonitor)
+  assert.equal(reconciled.status, 200)
+  assert.equal((await tokenCall(reconciledMonitor, ids.active)).status, 200)
+  const stored = await auth.getUser(reconciledMonitor.uid)
+  assert.equal(stored.customClaims?.role, 'monitor')
+
+  const forged = await auth.getUser(forgedMonitor.uid)
+  assert.equal(forged.customClaims?.role, 'estudiante')
+})
+
+test('el rol monitor consulta el monitor global y emite QR solo para sesiones activas vigentes', async () => {
+  const globalMonitor = await monitorCall(monitor)
+  assert.equal(globalMonitor.status, 200)
+  assert.match(globalMonitor.cacheControl, /no-store/)
+  assert.equal(globalMonitor.body.timezone, 'America/Lima')
+  assert.equal(globalMonitor.body.settings.timezone, 'America/Lima')
+  assert.ok(
+    globalMonitor.body.active.every((item) => item.status === 'activa'),
+    'El monitor solo lista ocurrencias activas',
+  )
+  assert.equal(globalMonitor.body.dateKey, today.dateKey)
+  assert.deepEqual(globalMonitor.body.closed, [])
+  assert.deepEqual(globalMonitor.body.upcoming, [])
+  assert.equal(globalMonitor.body.nextOccurrence, null)
+
+  if (Date.now() < scheduledSessionEnd.getTime() - 2_000) {
+    const activeIds = globalMonitor.body.active.map((item) => item.sessionId)
+    assert.ok(activeIds.includes(scheduledSessionId))
+    assert.ok(activeIds.includes(otherScheduledSessionId))
+
+    const scheduled = await tokenCall(monitor, scheduledSessionId)
+    assert.equal(scheduled.status, 200)
+    assert.equal(scheduled.body.session.id, scheduledSessionId)
+  }
+
+  const own = await tokenCall(monitor, ids.active)
+  assert.equal(own.status, 200)
+  assert.match(own.cacheControl, /no-store/)
+  assert.match(own.body.token, /^AQ1\./)
+  assert.equal(own.body.session.id, ids.active)
+
+  const foreign = await tokenCall(monitor, ids.other)
+  assert.equal(foreign.status, 200)
+  assert.equal(foreign.body.session.id, ids.other)
+
+  const closed = await tokenCall(monitor, ids.closed)
+  assert.equal(closed.status, 409)
+  assert.equal(closed.body.code, 'session-closed')
+
+  const future = await tokenCall(monitor, ids.future)
+  assert.equal(future.status, 409)
+  assert.equal(future.body.code, 'not-started')
+
+  const windowClosed = await tokenCall(monitor, ids.windowClosed)
+  assert.equal(windowClosed.status, 409)
+  assert.equal(windowClosed.body.code, 'window-closed')
+
+  const otherDate = await tokenCall(monitor, ids.otherDate)
+  assert.equal(otherDate.status, 409)
+  assert.equal(otherDate.body.code, 'session-closed')
+})
+
+test('mantiene bloqueado al rol monitor en cuentas, cursos, matrículas, avisos, ajustes y reportes', async () => {
+  for (const resource of [
+    'users',
+    'students',
+    'teachers',
+    'courses',
+    'enrollments',
+    'notifications',
+    'schedules',
+    'settings',
+  ]) {
+    const result = await apiCall(monitor, `/api/admin/panel?resource=${resource}`)
+    assert.equal(result.status, 403, `El monitor no debe leer ${resource}`)
+  }
+
+  const adminMutation = await apiCall(monitor, '/api/admin/panel', {
+    method: 'POST',
+    body: { operation: 'settings', presentMinutes: 12, lateMinutes: 10, qrWindowSeconds: 30 },
+  })
+  assert.equal(adminMutation.status, 403)
+
+  const occurrences = await apiCall(monitor, `/api/academic/occurrences?dateKey=${today.dateKey}`)
+  assert.equal(occurrences.status, 403)
+
+  const scheduling = await apiCall(monitor, '/api/academic/scheduling', {
+    method: 'POST',
+    body: { operation: 'create-schedule-version' },
+  })
+  assert.equal(scheduling.status, 403)
+
+  const report = await apiCall(
+    monitor,
+    `/api/academic/reports?fromDate=${today.dateKey}&toDate=${today.dateKey}`,
+  )
+  assert.equal(report.status, 403)
+
+  const reportExport = await apiCall(
+    monitor,
+    `/api/academic/reports/export?format=pdf&fromDate=${today.dateKey}&toDate=${today.dateKey}`,
+  )
+  assert.equal(reportExport.status, 403)
+
+  assert.equal((await apiCall(monitor, '/api/teacher/panel')).status, 403)
+  assert.equal((await apiCall(monitor, '/api/student/panel')).status, 403)
+  assert.equal(
+    (
+      await apiCall(monitor, '/api/attendance/qr/scan', {
+        method: 'POST',
+        body: { token: 'invalido' },
+      })
+    ).status,
+    403,
+  )
+
+  const session = await apiCall(monitor, '/api/session')
+  assert.equal(session.status, 200)
+  assert.equal(session.body.role, 'monitor')
 })
 
 test('el monitor muestra un estado vacío limpio sin sesiones activas', async () => {

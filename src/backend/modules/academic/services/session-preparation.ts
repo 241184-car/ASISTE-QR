@@ -36,7 +36,7 @@ import type {
 import { assertIdPart, scheduleVersionDocId, sessionDocId } from '@/shared/models/ids'
 
 const TEACHER = ['docente'] as const
-const QR_STAFF = ['administrador', 'docente'] as const
+const QR_STAFF = ['administrador', 'docente', 'monitor'] as const
 const MAX_VERSIONS_PER_SCHEDULE = 200
 const MAX_EXCEPTIONS_PER_SCHEDULE = 500
 const MAX_CALENDAR_ENTRIES = 500

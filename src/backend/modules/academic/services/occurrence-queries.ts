@@ -33,7 +33,7 @@ import type {
 import type { Course, Schedule } from '@/shared/models/academic'
 import { assertIdPart, sessionDocId } from '@/shared/models/ids'
 
-const READ_ROLES = ['administrador', 'docente'] as const
+const READ_ROLES = ['administrador', 'docente', 'monitor'] as const
 const MAX_COURSES = 100
 const MAX_SCHEDULES = 500
 const MAX_VERSIONS_PER_GROUP = 2000

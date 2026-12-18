@@ -51,11 +51,20 @@ export default function RouteGuard({
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
 
+  const redirectToMonitor =
+    profile?.role === 'monitor' && profile.status === 'activo' && !allow.includes('monitor')
+
   useEffect(() => {
     if (!loading && configured && !user) {
       router.replace('/login')
     }
   }, [configured, loading, router, user])
+
+  useEffect(() => {
+    if (redirectToMonitor) {
+      router.replace('/monitor')
+    }
+  }, [redirectToMonitor, router])
 
   if (!configured) {
     return (
@@ -185,6 +194,13 @@ export default function RouteGuard({
   }
 
   if (!allow.includes(profile.role)) {
+    if (redirectToMonitor) {
+      return (
+        <main className={shell}>
+          <p className="text-sm font-semibold text-slate-600">Redirigiendo al monitor de sala…</p>
+        </main>
+      )
+    }
     return (
       <Notice
         icon={<ShieldX className="size-6" />}

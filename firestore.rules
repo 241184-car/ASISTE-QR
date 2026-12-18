@@ -33,7 +33,7 @@ service cloud.firestore {
     }
 
     function isKnownRole(value) {
-      return value in ['administrador', 'docente', 'estudiante'];
+      return value in ['administrador', 'docente', 'estudiante', 'monitor'];
     }
 
     function isKnownStatus(value) {

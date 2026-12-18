@@ -1,4 +1,4 @@
-export const APP_ROLES = ['administrador', 'docente', 'estudiante'] as const
+export const APP_ROLES = ['administrador', 'docente', 'estudiante', 'monitor'] as const
 
 export type AppRole = (typeof APP_ROLES)[number]
 
