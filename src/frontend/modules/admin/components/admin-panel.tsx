@@ -2,14 +2,23 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
+  AlertCircle,
+  ArrowRight,
   Bell,
   BookOpen,
+  CheckCircle2,
+  ChevronRight,
   ClipboardList,
   Clock,
+  Clock3,
   GraduationCap,
+  LayoutDashboard,
+  Loader2,
   LogOut,
   QrCode,
+  RefreshCw,
   Settings,
+  ShieldCheck,
   Users,
 } from 'lucide-react'
 import { useAuth } from '@/frontend/modules/authentication/components/auth-provider'
@@ -31,17 +40,63 @@ const sections = {
   schedules: { title: 'Horarios', icon: Clock },
   settings: { title: 'Ajustes', icon: Settings },
 } satisfies Record<AdminResource, { title: string; icon: typeof Users }>
+
+/**
+ * Secciones del panel administrativo.
+ * "overview" es la nueva portada tipo dashboard: resume los módulos y permite saltar
+ * directamente a cada área de gestión. Las demás secciones conservan su funcionalidad actual.
+ */
 const adminSections = {
+  overview: { title: 'Resumen general', icon: LayoutDashboard },
   ...sections,
   monitor: { title: 'Monitor QR', icon: QrCode },
   reports: { title: 'Reportes de asistencia', icon: ClipboardList },
 }
-type AdminSectionKey = AdminResource | 'monitor' | 'reports'
+type AdminSectionKey = AdminResource | 'monitor' | 'reports' | 'overview'
 
-const field = 'mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-900'
+/**
+ * Texto de apoyo que aparece bajo el título de cada módulo.
+ * Facilita que cualquier administrador entienda qué hace cada sección sin abrirla.
+ */
+const sectionDescriptions: Record<AdminSectionKey, string> = {
+  overview: 'Vista general del ecosistema académico y accesos directos a la gestión diaria.',
+  users: 'Consulta las cuentas registradas, sus roles y el estado de verificación.',
+  teachers: 'Revisa, aprueba, rechaza o desactiva las cuentas docentes.',
+  students: 'Administra los perfiles académicos de los estudiantes.',
+  courses: 'Crea y revisa los cursos, periodos y códigos de matrícula.',
+  enrollments: 'Matricula estudiantes en cursos y verifica las matrículas activas.',
+  notifications: 'Envía avisos y consulta el historial de notificaciones.',
+  schedules: 'Programa horarios por curso, día, aula y vigencia.',
+  settings: 'Define los minutos de presencia, tardanza y vigencia del código QR.',
+  monitor: 'Supervisa en tiempo real las sesiones activas y los códigos QR.',
+  reports: 'Genera reportes de asistencia por rango de fechas y curso.',
+}
+
+/**
+ * Navegación agrupada por propósito. Mantiene el menú ordenado y reduce la carga visual
+ * en comparación con una lista plana de diez opciones.
+ */
+const navGroups: Array<{ label: string; keys: AdminSectionKey[] }> = [
+  { label: 'Vista general', keys: ['overview'] },
+  {
+    label: 'Gestión académica',
+    keys: ['users', 'teachers', 'students', 'courses', 'enrollments', 'schedules'],
+  },
+  {
+    label: 'Control y seguimiento',
+    keys: ['notifications', 'monitor', 'reports', 'settings'],
+  },
+]
+
+const field =
+  'mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#1769AA] focus:bg-white focus:ring-4 focus:ring-blue-100/80'
 const button =
-  'rounded-xl bg-[#1769AA] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#125b95] disabled:opacity-60'
-const card = 'rounded-2xl border border-slate-100 bg-white p-5 shadow-sm'
+  'inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#1769AA] to-[#0f5a94] px-5 py-2.5 text-sm font-bold text-white shadow-[0_12px_24px_-12px_rgba(23,105,170,0.8)] transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 disabled:cursor-wait disabled:opacity-60'
+const secondaryButton =
+  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60'
+const card =
+  'rounded-3xl border border-slate-200/80 bg-white p-5 shadow-[0_18px_45px_-30px_rgba(15,42,67,0.35)] sm:p-6'
+const cardTitle = 'text-base font-extrabold text-[#102A43] sm:text-lg'
 
 type TokenProvider = () => Promise<string>
 
@@ -85,7 +140,15 @@ const STATUS_TONES: Record<string, string> = {
 function StatusBadge({ status }: { status: string }) {
   const tone = STATUS_TONES[status] ?? 'bg-slate-100 text-slate-600'
   return (
-    <span className={'inline-flex rounded-lg px-2 py-1 text-xs font-bold ' + tone}>{status}</span>
+    <span
+      className={
+        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold capitalize ring-1 ring-black/5 ' +
+        tone
+      }
+    >
+      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+      {status}
+    </span>
   )
 }
 
@@ -127,7 +190,7 @@ function TeacherStatusActions({
         <button
           type="button"
           disabled={pending}
-          className="rounded-lg border border-emerald-200 px-2 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/60 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-60"
           onClick={() => void run('approve-teacher')}
         >
           {row.status === 'pendiente' ? 'Aprobar' : 'Activar'}
@@ -137,7 +200,7 @@ function TeacherStatusActions({
         <button
           type="button"
           disabled={pending}
-          className="rounded-lg border border-red-200 px-2 py-1 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-60"
+          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50/50 px-2.5 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:opacity-60"
           onClick={() => void run('reject-teacher')}
         >
           {row.status === 'pendiente' ? 'Rechazar' : 'Desactivar'}
@@ -171,7 +234,7 @@ function CopyCodeButton({ code }: { code: string }) {
     <button
       type="button"
       onClick={() => void copy()}
-      className="ml-2 rounded-lg border border-slate-200 px-2 py-0.5 text-xs font-semibold text-[#1769AA] hover:bg-slate-50"
+      className="ml-2 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1769AA] transition hover:border-blue-200 hover:bg-blue-50"
     >
       {copied ? 'Copiado' : 'Copiar'}
     </button>
@@ -228,7 +291,7 @@ function ReferenceField({
       </datalist>
       {cursor !== null && (
         <button
-          className="mt-1 text-xs font-semibold text-[#1769AA]"
+          className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[#1769AA] hover:underline"
           type="button"
           disabled={pending}
           onClick={() => void loadOptions()}
@@ -313,19 +376,24 @@ function AdminForm({
   const settings = data?.settings
   return (
     <form onSubmit={submit} method="post" className={card}>
-      <h2 className="mb-4 text-lg font-extrabold text-[#102A43]">
-        {
+      <div className="mb-5 border-b border-slate-100 pb-4">
+        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#1769AA]">
+          Formulario administrativo
+        </p>
+        <h2 className={'mt-1 ' + cardTitle}>
           {
-            students: 'Guardar perfil de estudiante',
-            teachers: 'Guardar perfil docente',
-            courses: 'Crear curso',
-            enrollments: 'Matricular estudiante',
-            notifications: 'Enviar aviso',
-            schedules: 'Crear horario',
-            settings: 'Ajustes de asistencia',
-          }[resource]
-        }
-      </h2>
+            {
+              students: 'Guardar perfil de estudiante',
+              teachers: 'Guardar perfil docente',
+              courses: 'Crear curso',
+              enrollments: 'Matricular estudiante',
+              notifications: 'Enviar aviso',
+              schedules: 'Crear horario',
+              settings: 'Ajustes de asistencia',
+            }[resource]
+          }
+        </h2>
+      </div>
       <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
         {(resource === 'teachers' || resource === 'students') && (
           <>
@@ -532,10 +600,15 @@ function RegenerateEnrollmentCodeForm({
 
   return (
     <form onSubmit={submit} method="post" className={card}>
-      <h2 className="mb-2 text-lg font-extrabold text-[#102A43]">Regenerar código de matrícula</h2>
-      <p className="mb-4 text-sm text-slate-500">
-        El código anterior dejará de servir para nuevas matrículas.
-      </p>
+      <div className="mb-5 border-b border-slate-100 pb-4">
+        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#1769AA]">
+          Seguridad de matrícula
+        </p>
+        <h2 className={'mt-1 ' + cardTitle}>Regenerar código de matrícula</h2>
+        <p className="mt-1.5 text-sm text-slate-500">
+          El código anterior dejará de servir para nuevas matrículas.
+        </p>
+      </div>
       <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
         <ReferenceField token={token} resource="courses" label="Curso" name="courseId" />
         <div className="sm:col-span-2">
@@ -605,7 +678,7 @@ function ScheduleEditForm({
     <form
       onSubmit={submit}
       method="post"
-      className="mt-3 grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4"
+      className="mt-4 grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4"
     >
       <fieldset disabled={pending} className="contents">
         <Field label="Día de la semana">
@@ -671,11 +744,7 @@ function ScheduleEditForm({
           <button className={button} type="submit">
             {pending ? 'Guardando…' : 'Guardar cambios'}
           </button>
-          <button
-            type="button"
-            className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50"
-            onClick={onCancel}
-          >
+          <button type="button" className={secondaryButton} onClick={onCancel}>
             Cancelar
           </button>
         </div>
@@ -752,30 +821,21 @@ function ScheduleRow({
   const timeRange = schedule ? schedule.startTime + '–' + schedule.endTime : row.title
 
   return (
-    <div className="rounded-xl border border-slate-100 p-3">
+    <div className="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4 transition hover:border-blue-100 hover:bg-white">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="font-semibold text-[#102A43]">
+          <p className="font-bold text-[#102A43]">
             <span className="capitalize">{dayName}</span> · {timeRange}
           </p>
-          <p className="text-xs text-slate-500">{row.detail}</p>
-          <p className="mt-1 font-mono text-xs text-slate-500">{row.id}</p>
+          <p className="mt-1 text-xs text-slate-500">{row.detail}</p>
+          <p className="mt-1 font-mono text-[11px] text-slate-400">{row.id}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={
-              'rounded-lg px-2 py-1 text-xs font-bold ' +
-              (row.status === 'activo'
-                ? 'bg-emerald-50 text-emerald-700'
-                : 'bg-slate-100 text-slate-600')
-            }
-          >
-            {row.status === 'activo' ? 'Activo' : 'Inactivo'}
-          </span>
+          <StatusBadge status={row.status === 'activo' ? 'activo' : 'inactivo'} />
           <button
             type="button"
             disabled={pending}
-            className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-[#1769AA] hover:bg-slate-50 disabled:opacity-60"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1769AA] transition hover:border-blue-200 hover:bg-blue-50 disabled:opacity-60"
             onClick={() => setEditing((value) => !value)}
           >
             {editing ? 'Cerrar edición' : 'Editar'}
@@ -783,7 +843,7 @@ function ScheduleRow({
           <button
             type="button"
             disabled={pending}
-            className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-[#1769AA] hover:bg-slate-50 disabled:opacity-60"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1769AA] transition hover:border-blue-200 hover:bg-blue-50 disabled:opacity-60"
             onClick={() => void changeStatus()}
           >
             {row.status === 'activo' ? 'Desactivar' : 'Activar'}
@@ -791,7 +851,7 @@ function ScheduleRow({
           <button
             type="button"
             disabled={pending}
-            className="rounded-lg border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+            className="rounded-lg border border-red-200 bg-red-50/50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-60"
             onClick={() => void remove()}
           >
             Eliminar
@@ -844,16 +904,25 @@ function ScheduleManager({
 
   return (
     <section className={card} aria-label="Horarios">
+      <div className="mb-5 flex items-center gap-3 border-b border-slate-100 pb-4">
+        <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-blue-50 text-[#1769AA]">
+          <Clock className="size-5" aria-hidden="true" />
+        </span>
+        <div>
+          <h2 className={cardTitle}>Horarios programados</h2>
+          <p className="text-sm text-slate-500">Agrupados por curso y ordenados por día.</p>
+        </div>
+      </div>
       {rows.length === 0 ? (
         <p className="text-sm text-slate-600">No hay horarios registrados.</p>
       ) : (
         <div className="space-y-5">
           {sortedGroups.map(([courseId, items]) => (
             <div key={courseId}>
-              <h2 className="mb-2 text-sm font-extrabold text-[#102A43]">
+              <h3 className="mb-2 text-sm font-extrabold text-[#102A43]">
                 Curso: <span className="font-mono">{courseId}</span>
-              </h2>
-              <div className="space-y-2">
+              </h3>
+              <div className="space-y-2.5">
                 {items.map((row) => (
                   <ScheduleRow key={row.id} token={token} row={row} onSaved={onSaved} />
                 ))}
@@ -895,68 +964,112 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
     setReload((value) => value + 1)
   }
 
+  const sectionMeta = sections[resource]
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {error && (
-        <div role="alert" className={card}>
-          <p className="text-sm text-red-700">{error}</p>
-          <button
-            type="button"
-            className="mt-2 text-sm font-semibold text-[#1769AA]"
-            onClick={reset}
-          >
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-3xl border border-red-200 bg-red-50/80 p-5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="mt-0.5 size-5 shrink-0 text-red-600" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-bold text-red-800">No se pudieron cargar los registros</p>
+              <p className="mt-1 text-sm text-red-700">{error}</p>
+            </div>
+          </div>
+          <button type="button" className={secondaryButton} onClick={reset}>
+            <RefreshCw className="size-4" aria-hidden="true" />
             Reintentar
           </button>
         </div>
       )}
       {!data && !error && (
-        <p role="status" className="text-sm text-slate-600">
-          Cargando registros…
-        </p>
+        <div role="status" className={card}>
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-2xl bg-blue-50 text-[#1769AA]">
+              <Loader2 className="size-5 animate-spin" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-sm font-bold text-[#102A43]">Cargando registros…</p>
+              <p className="text-xs text-slate-500">
+                Consultando el módulo de {sectionMeta.title.toLowerCase()}.
+              </p>
+            </div>
+          </div>
+          <div className="mt-5 space-y-3" aria-hidden="true">
+            {[0, 1, 2].map((item) => (
+              <div key={item} className="h-12 animate-pulse rounded-2xl bg-slate-100" />
+            ))}
+          </div>
+        </div>
       )}
       {data && resource === 'schedules' && (
         <ScheduleManager token={token} rows={data.rows} onSaved={reset} />
       )}
       {data && resource !== 'settings' && resource !== 'schedules' && (
-        <section className={card} aria-label={sections[resource].title}>
+        <section className={card} aria-label={sectionMeta.title}>
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#1769AA]">
+                Listado
+              </p>
+              <h2 className={'mt-1 ' + cardTitle}>{sectionMeta.title}</h2>
+            </div>
+            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
+              {data.rows.length} {data.rows.length === 1 ? 'registro' : 'registros'}
+            </span>
+          </div>
           {data.rows.length === 0 ? (
-            <p className="text-sm text-slate-600">Esta página no contiene registros.</p>
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 px-5 py-10 text-center">
+              <ClipboardList className="mx-auto size-8 text-slate-300" aria-hidden="true" />
+              <p className="mt-3 text-sm font-semibold text-slate-600">
+                Esta página no contiene registros.
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Puedes crear el primer registro con el formulario de abajo.
+              </p>
+            </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b text-slate-500">
+            <div className="overflow-x-auto rounded-2xl border border-slate-100">
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead className="bg-slate-50/90 text-[11px] uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="p-2">Registro</th>
-                    <th className="p-2">Detalle</th>
-                    <th className="p-2">Estado</th>
-                    {resource === 'teachers' && <th className="p-2">Acciones</th>}
+                    <th className="px-4 py-3 font-bold">Registro</th>
+                    <th className="px-4 py-3 font-bold">Detalle</th>
+                    <th className="px-4 py-3 font-bold">Estado</th>
+                    {resource === 'teachers' && <th className="px-4 py-3 font-bold">Acciones</th>}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-100">
                   {data.rows.map((row) => (
-                    <tr key={row.id} className="border-b border-slate-100">
-                      <th scope="row" className="p-2">
-                        <span className="text-[#102A43]">{row.title}</span>
-                        <span className="block break-all font-mono text-xs font-normal text-slate-500">
+                    <tr key={row.id} className="align-top transition hover:bg-blue-50/30">
+                      <th scope="row" className="px-4 py-4 font-normal">
+                        <span className="font-bold text-[#102A43]">{row.title}</span>
+                        <span className="mt-1 block break-all font-mono text-[11px] text-slate-400">
                           {row.id}
                         </span>
                         {row.code && (
-                          <span className="mt-1 flex flex-wrap items-center font-mono text-xs text-slate-700">
-                            Código de matrícula: <strong className="ml-1">{row.code}</strong>
+                          <span className="mt-2 flex flex-wrap items-center gap-1 font-mono text-xs text-slate-700">
+                            Código de matrícula:{' '}
+                            <strong className="ml-1 text-[#1769AA]">{row.code}</strong>
                             <CopyCodeButton code={row.code} />
                           </span>
                         )}
                       </th>
-                      <td className="p-2 text-slate-600">{row.detail}</td>
-                      <td className="p-2 text-slate-600">
+                      <td className="px-4 py-4 text-slate-600">{row.detail}</td>
+                      <td className="px-4 py-4 text-slate-600">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          {row.role && <span className="text-xs font-semibold">{row.role}</span>}
+                          {row.role && (
+                            <span className="text-xs font-semibold capitalize">{row.role}</span>
+                          )}
                           {row.role && row.status && <span aria-hidden="true">·</span>}
                           {row.status && <StatusBadge status={row.status} />}
                         </span>
                       </td>
                       {resource === 'teachers' && (
-                        <td className="p-2">
+                        <td className="px-4 py-4">
                           <TeacherStatusActions token={token} row={row} onSaved={reset} />
                         </td>
                       )}
@@ -966,10 +1079,11 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
               </table>
             </div>
           )}
-          <div className="mt-3 flex gap-4 text-sm font-semibold text-[#1769AA]">
+          <div className="mt-4 flex flex-wrap gap-2 text-sm font-semibold text-[#1769AA]">
             {cursor && (
               <button
                 type="button"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-50"
                 onClick={() => {
                   setData(null)
                   reset()
@@ -981,6 +1095,7 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
             {data.nextCursor && (
               <button
                 type="button"
+                className="inline-flex items-center gap-1 rounded-xl bg-[#1769AA] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#125b95]"
                 onClick={() => {
                   setError('')
                   setCursor(data.nextCursor!)
@@ -988,6 +1103,7 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                 }}
               >
                 Siguiente página
+                <ChevronRight className="size-4" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -1001,62 +1117,486 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
   )
 }
 
-export default function AdminPanel({ token }: { token: TokenProvider }) {
-  const { profile } = useAuth()
-  const [section, setSection] = useState<AdminSectionKey>('users')
+type OverviewResource =
+  | 'users'
+  | 'teachers'
+  | 'students'
+  | 'courses'
+  | 'enrollments'
+  | 'schedules'
+  | 'notifications'
+
+/**
+ * Tarjetas del resumen general.
+ * Cada tarjeta es un acceso directo al módulo correspondiente y muestra cuántos registros
+ * se cargaron en la primera página (con "+" cuando existen más páginas).
+ */
+const OVERVIEW_RESOURCES: Array<{
+  key: OverviewResource
+  title: string
+  caption: string
+  icon: typeof Users
+  iconClass: string
+}> = [
+  {
+    key: 'users',
+    title: 'Cuentas',
+    caption: 'Usuarios registrados',
+    icon: Users,
+    iconClass: 'bg-blue-50 text-[#1769AA]',
+  },
+  {
+    key: 'teachers',
+    title: 'Docentes',
+    caption: 'Perfiles y aprobaciones',
+    icon: Users,
+    iconClass: 'bg-indigo-50 text-indigo-600',
+  },
+  {
+    key: 'students',
+    title: 'Estudiantes',
+    caption: 'Perfiles académicos',
+    icon: GraduationCap,
+    iconClass: 'bg-sky-50 text-sky-600',
+  },
+  {
+    key: 'courses',
+    title: 'Cursos',
+    caption: 'Oferta y códigos de matrícula',
+    icon: BookOpen,
+    iconClass: 'bg-emerald-50 text-emerald-600',
+  },
+  {
+    key: 'enrollments',
+    title: 'Matrículas',
+    caption: 'Estudiantes por curso',
+    icon: ClipboardList,
+    iconClass: 'bg-amber-50 text-amber-700',
+  },
+  {
+    key: 'schedules',
+    title: 'Horarios',
+    caption: 'Días, aulas y vigencias',
+    icon: Clock3,
+    iconClass: 'bg-purple-50 text-purple-600',
+  },
+  {
+    key: 'notifications',
+    title: 'Avisos',
+    caption: 'Notificaciones enviadas',
+    icon: Bell,
+    iconClass: 'bg-rose-50 text-rose-600',
+  },
+]
+
+const quickActions: Array<{ label: string; target: AdminSectionKey; icon: typeof Users }> = [
+  { label: 'Aprobar docentes', target: 'teachers', icon: Users },
+  { label: 'Crear curso', target: 'courses', icon: BookOpen },
+  { label: 'Matricular estudiante', target: 'enrollments', icon: ClipboardList },
+  { label: 'Programar horario', target: 'schedules', icon: Clock3 },
+  { label: 'Enviar aviso', target: 'notifications', icon: Bell },
+]
+
+/**
+ * Portada del panel administrativo.
+ * Carga en paralelo la primera página de cada módulo para mostrar un panorama rápido.
+ * La información es informativa: al hacer clic en una tarjeta se abre la sección real.
+ */
+function OverviewSection({
+  token,
+  adminName,
+  onNavigate,
+}: {
+  token: TokenProvider
+  adminName: string
+  onNavigate: (section: AdminSectionKey) => void
+}) {
+  const [counts, setCounts] = useState<Record<
+    OverviewResource,
+    { count: number; hasMore: boolean }
+  > | null>(null)
+  const [error, setError] = useState('')
+  const [reload, setReload] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    setError('')
+    setCounts(null)
+    void Promise.all(
+      OVERVIEW_RESOURCES.map(async (item) => {
+        const page = await readPage(token, item.key)
+        return [item.key, { count: page.rows.length, hasMore: Boolean(page.nextCursor) }] as const
+      }),
+    )
+      .then((entries) => {
+        if (active) {
+          setCounts(
+            Object.fromEntries(entries) as Record<
+              OverviewResource,
+              { count: number; hasMore: boolean }
+            >,
+          )
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setError(
+            reason instanceof Error ? reason.message : 'No se pudo cargar el resumen general.',
+          )
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [token, reload])
+
   return (
-    <main className="min-h-screen bg-[#F3F6F9] lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
-      <aside className="flex flex-col gap-5 bg-[#102A43] p-5 text-white">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-xl bg-[#1769AA] font-black">
-            AQ
-          </span>
-          <span className="text-lg font-extrabold">ASISTE QR</span>
+    <div className="space-y-6">
+      {/* Bienvenida: refuerza la identidad visual del panel y ofrece accesos rápidos. */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#102A43] via-[#123a5e] to-[#1769AA] p-6 text-white shadow-[0_24px_60px_-28px_rgba(15,42,67,0.75)] sm:p-8">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-16 size-56 rounded-full border border-white/10 bg-sky-400/10 blur-2xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-24 left-1/3 size-64 rounded-full bg-cyan-300/10 blur-3xl"
+        />
+        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-2xl">
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-blue-100 backdrop-blur">
+              <CheckCircle2 className="size-3.5 text-sky-300" aria-hidden="true" />
+              Panel administrativo
+            </span>
+            <h2 className="mt-4 text-2xl font-extrabold tracking-tight sm:text-3xl">
+              Hola, {adminName}
+            </h2>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-blue-100/80">
+              Gestiona cuentas, cursos, horarios y matrículas, y supervisa la asistencia QR desde un
+              solo lugar.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigate('reports')}
+              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#102A43] shadow-lg shadow-blue-950/20 transition hover:-translate-y-0.5 hover:bg-blue-50"
+            >
+              Ver reportes
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('monitor')}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold text-white backdrop-blur transition hover:bg-white/20"
+            >
+              <QrCode className="size-4" aria-hidden="true" />
+              Monitor QR
+            </button>
+          </div>
         </div>
-        <nav aria-label="Administración" className="flex flex-wrap gap-1 lg:flex-col">
-          {(Object.keys(adminSections) as AdminSectionKey[]).map((key) => {
-            const Icon = adminSections[key].icon
+      </section>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-3xl border border-red-200 bg-red-50/80 p-5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="mt-0.5 size-5 shrink-0 text-red-600" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-bold text-red-800">No se pudo cargar el resumen</p>
+              <p className="mt-1 text-sm text-red-700">{error}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className={secondaryButton}
+            onClick={() => setReload((value) => value + 1)}
+          >
+            <RefreshCw className="size-4" aria-hidden="true" />
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {/* Métricas principales: esqueletos mientras llegan los datos, tarjetas al terminar. */}
+      {!counts && !error && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-hidden="true">
+          {OVERVIEW_RESOURCES.map((item) => (
+            <div key={item.key} className="rounded-3xl border border-slate-200/80 bg-white p-5">
+              <div className="size-11 animate-pulse rounded-2xl bg-slate-100" />
+              <div className="mt-5 h-8 w-16 animate-pulse rounded-lg bg-slate-100" />
+              <div className="mt-2 h-4 w-28 animate-pulse rounded bg-slate-100" />
+              <div className="mt-1.5 h-3 w-36 animate-pulse rounded bg-slate-50" />
+            </div>
+          ))}
+        </div>
+      )}
+      {counts && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {OVERVIEW_RESOURCES.map((item) => {
+            const Icon = item.icon
+            const stat = counts[item.key]
             return (
               <button
-                key={key}
+                key={item.key}
                 type="button"
-                aria-pressed={section === key}
-                className={
-                  'flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold ' +
-                  (section === key ? 'bg-[#1769AA]' : 'text-blue-100 hover:bg-white/10')
-                }
-                onClick={() => setSection(key)}
+                onClick={() => onNavigate(item.key)}
+                className="group rounded-3xl border border-slate-200/80 bg-white p-5 text-left shadow-[0_18px_45px_-32px_rgba(15,42,67,0.4)] transition hover:-translate-y-1 hover:border-blue-200 hover:shadow-[0_24px_50px_-28px_rgba(23,105,170,0.45)]"
               >
-                <Icon className="size-4" aria-hidden="true" />
-                {adminSections[key].title}
+                <div className="flex items-start justify-between gap-3">
+                  <span
+                    className={
+                      'grid size-11 shrink-0 place-items-center rounded-2xl ' + item.iconClass
+                    }
+                  >
+                    <Icon className="size-5" aria-hidden="true" />
+                  </span>
+                  <span className="grid size-8 place-items-center rounded-full bg-slate-50 text-slate-400 transition group-hover:bg-[#1769AA] group-hover:text-white">
+                    <ArrowRight className="size-4" aria-hidden="true" />
+                  </span>
+                </div>
+                <p className="mt-4 text-3xl font-extrabold tracking-tight text-[#102A43]">
+                  {stat.count}
+                  {stat.hasMore ? '+' : ''}
+                </p>
+                <p className="mt-1 text-sm font-bold text-slate-700">{item.title}</p>
+                <p className="mt-0.5 text-xs text-slate-500">{item.caption}</p>
               </button>
             )
           })}
-        </nav>
-        <button
-          className="mt-auto flex items-center gap-2 text-sm font-semibold text-blue-100 hover:underline"
-          type="button"
-          onClick={() => void signOutApp()}
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,320px)]">
+        <section className={card} aria-label="Accesos rápidos">
+          <div className="mb-4 flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-blue-50 text-[#1769AA]">
+              <RefreshCw className="size-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className={cardTitle}>Accesos rápidos</h2>
+              <p className="text-xs text-slate-500">Acciones frecuentes de administración.</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            {quickActions.map((action) => {
+              const Icon = action.icon
+              return (
+                <button
+                  key={action.label}
+                  type="button"
+                  onClick={() => onNavigate(action.target)}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-[#1769AA]"
+                >
+                  <Icon className="size-4" aria-hidden="true" />
+                  {action.label}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        <section className={card} aria-label="Módulos de control">
+          <div className="mb-4 flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#102A43] text-white">
+              <ShieldCheck className="size-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className={cardTitle}>Control en vivo</h2>
+              <p className="text-xs text-slate-500">Seguimiento de asistencia y reportes.</p>
+            </div>
+          </div>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigate('monitor')}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-left transition hover:border-blue-200 hover:bg-blue-50"
+            >
+              <span>
+                <span className="block text-sm font-bold text-[#102A43]">Monitor QR</span>
+                <span className="block text-xs text-slate-500">Sesiones activas y códigos.</span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('reports')}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-left transition hover:border-blue-200 hover:bg-blue-50"
+            >
+              <span>
+                <span className="block text-sm font-bold text-[#102A43]">
+                  Reportes de asistencia
+                </span>
+                <span className="block text-xs text-slate-500">Exporta y revisa incidencias.</span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-slate-400" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+export default function AdminPanel({ token }: { token: TokenProvider }) {
+  const { profile } = useAuth()
+  const [section, setSection] = useState<AdminSectionKey>('overview')
+  const activeMeta = adminSections[section]
+  const ActiveIcon = activeMeta.icon
+  const adminName = profile?.fullName ?? 'Administrador'
+  const initials =
+    adminName
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? '')
+      .join('') || 'AD'
+
+  return (
+    <main className="min-h-screen bg-[#EEF3F8] lg:grid lg:grid-cols-[272px_minmax(0,1fr)]">
+      {/* Barra lateral: navegación agrupada, identidad y sesión del administrador. */}
+      <aside className="relative overflow-hidden bg-gradient-to-b from-[#081a2c] via-[#102A43] to-[#0b223a] text-white lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-20 top-24 size-56 rounded-full bg-[#1769AA]/25 blur-3xl"
+        />
+        <div className="relative flex items-center gap-3 p-5">
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[#2f8bd4] to-[#1769AA] text-sm font-black shadow-lg shadow-blue-950/40 ring-1 ring-white/20">
+            AQ
+          </span>
+          <div>
+            <p className="text-lg font-extrabold tracking-tight">
+              ASISTE <span className="text-sky-300">QR</span>
+            </p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-200/65">
+              Panel administrativo
+            </p>
+          </div>
+        </div>
+
+        <nav
+          aria-label="Administración"
+          className="relative flex gap-2 overflow-x-auto px-4 pb-4 lg:min-h-0 lg:flex-1 lg:flex-col lg:gap-5 lg:overflow-y-auto lg:pb-4"
         >
-          <LogOut className="size-4" aria-hidden="true" /> Cerrar sesión
-        </button>
+          {navGroups.map((group) => (
+            <div key={group.label} className="contents lg:block">
+              <p className="hidden px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-blue-200/45 lg:block">
+                {group.label}
+              </p>
+              <div className="flex gap-1.5 lg:flex-col">
+                {group.keys.map((key) => {
+                  const Icon = adminSections[key].icon
+                  const active = section === key
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={active}
+                      className={
+                        'group relative flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition ' +
+                        (active
+                          ? 'bg-gradient-to-r from-[#1769AA] to-[#1e7bc4] text-white shadow-lg shadow-blue-950/30'
+                          : 'text-blue-100/75 hover:bg-white/10 hover:text-white')
+                      }
+                      onClick={() => setSection(key)}
+                    >
+                      <Icon className="size-4 shrink-0" aria-hidden="true" />
+                      <span className="whitespace-nowrap">{adminSections[key].title}</span>
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="ml-auto hidden size-1.5 rounded-full bg-sky-300 lg:block"
+                        />
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        <div className="relative hidden p-4 lg:block">
+          <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-3.5 backdrop-blur">
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sky-400/20 text-sm font-black text-sky-200">
+                {initials}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold">{adminName}</p>
+                <p className="text-[11px] text-blue-200/65">Administrador · UNAMBA</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-blue-100 transition hover:bg-white/10"
+              onClick={() => void signOutApp()}
+            >
+              <LogOut className="size-4" aria-hidden="true" />
+              Cerrar sesión
+            </button>
+          </div>
+        </div>
       </aside>
-      <div className="mx-auto w-full max-w-6xl p-5 sm:p-8">
-        <header className="mb-6">
-          <p className="text-sm font-semibold text-[#1769AA]">
-            Administración · {profile?.fullName}
-          </p>
-          <h1 className="mt-1 text-3xl font-extrabold text-[#102A43]">
-            {adminSections[section].title}
-          </h1>
+
+      <div className="min-w-0">
+        {/* Cabecera fija: mantiene visible el módulo actual y el estado de la sesión. */}
+        <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-[#EEF3F8]/85 px-5 py-4 backdrop-blur-md sm:px-8">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[#1769AA] to-[#0f5a94] text-white shadow-lg shadow-blue-900/15">
+                <ActiveIcon className="size-5" aria-hidden="true" />
+              </span>
+              <div>
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#1769AA]">
+                  <ShieldCheck className="size-3.5" aria-hidden="true" />
+                  Administración · UNAMBA
+                </p>
+                <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[#102A43] sm:text-3xl">
+                  {activeMeta.title}
+                </h1>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 sm:inline-flex">
+                <span className="relative flex size-2" aria-hidden="true">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                  <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+                </span>
+                Sesión activa
+              </span>
+              <button
+                type="button"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-50 lg:hidden"
+                onClick={() => void signOutApp()}
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+                Salir
+              </button>
+            </div>
+          </div>
         </header>
-        {section === 'reports' ? (
-          <AttendanceReportsPanel token={token} administrative />
-        ) : section === 'monitor' ? (
-          <QrMonitor token={token} />
-        ) : (
-          <AdminSection key={section} resource={section} token={token} />
-        )}
+
+        <div className="mx-auto w-full max-w-6xl px-5 py-6 sm:px-8 sm:py-8">
+          <p className="mb-6 max-w-3xl text-sm leading-6 text-slate-500">
+            {sectionDescriptions[section]}
+          </p>
+          {section === 'overview' ? (
+            <OverviewSection
+              token={token}
+              adminName={adminName}
+              onNavigate={(target) => setSection(target)}
+            />
+          ) : section === 'reports' ? (
+            <AttendanceReportsPanel token={token} administrative />
+          ) : section === 'monitor' ? (
+            <QrMonitor token={token} />
+          ) : (
+            <AdminSection key={section} resource={section} token={token} />
+          )}
+        </div>
       </div>
     </main>
   )
