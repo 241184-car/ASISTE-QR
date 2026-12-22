@@ -1,0 +1,415 @@
+// Esquema relacional de ASISTE QR (PostgreSQL).
+// Refleja las colecciones de Firestore definidas en src/shared/models.
+// Genera el cliente con: pnpm prisma generate
+// Sincroniza la base con: pnpm prisma db push
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AppRole {
+  administrador
+  docente
+  estudiante
+  monitor
+}
+
+enum AccountStatus {
+  activo
+  inactivo
+  suspendido
+  pendiente
+}
+
+enum CourseStatus {
+  activo
+  cerrado
+}
+
+enum EnrollmentStatus {
+  activo
+  retirado
+}
+
+enum ScheduleStatus {
+  activo
+  inactivo
+}
+
+enum SessionStatus {
+  programada
+  activa
+  cerrada
+}
+
+enum AttendanceStatus {
+  presente
+  tardanza
+  ausente
+  justificado
+}
+
+enum AttendanceOrigin {
+  qr
+  manual
+  automatico
+}
+
+enum NotificationType {
+  sistema
+  curso
+  asistencia
+}
+
+enum AcademicCalendarKind {
+  feriado
+  no_laborable @map("no-laborable")
+}
+
+enum ScheduleExceptionType {
+  cancelada
+  reprogramada
+}
+
+enum ScheduleAuditTarget {
+  schedule_version        @map("schedule-version")
+  schedule_exception      @map("schedule-exception")
+  academic_calendar       @map("academic-calendar")
+}
+
+enum ScheduleAuditAction {
+  version_created        @map("version-created")
+  exception_created      @map("exception-created")
+  calendar_entry_created @map("calendar-entry-created")
+}
+
+enum AuditRole {
+  administrador
+  docente
+}
+
+model User {
+  uid           String        @id
+  fullName      String        @map("full_name")
+  email         String        @unique
+  role          AppRole
+  status        AccountStatus
+  emailVerified Boolean       @default(false) @map("email_verified")
+  legacyId      String?       @map("legacy_id")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  teacher Teacher?
+  student Student?
+
+  @@map("users")
+}
+
+model Teacher {
+  uid        String        @id
+  code       String
+  fullName   String        @map("full_name")
+  email      String
+  department String
+  status     AccountStatus
+  legacyId   String?       @map("legacy_id")
+  createdAt  DateTime      @default(now()) @map("created_at")
+  updatedAt  DateTime      @updatedAt @map("updated_at")
+
+  user User @relation(fields: [uid], references: [uid], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([status])
+  @@map("teachers")
+}
+
+model Student {
+  uid       String        @id
+  code      String
+  fullName  String        @map("full_name")
+  email     String
+  program   String
+  status    AccountStatus
+  legacyId  String?       @map("legacy_id")
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  user User @relation(fields: [uid], references: [uid], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([status])
+  @@map("students")
+}
+
+model Course {
+  id             String       @id
+  code           String
+  name           String
+  period         String
+  cycle          String       @default("")
+  section        String       @default("")
+  teacherUid     String       @map("teacher_uid")
+  enrollmentCode String       @default("") @map("enrollment_code")
+  location       Json?
+  status         CourseStatus
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  @@index([teacherUid])
+  @@index([enrollmentCode])
+  @@map("courses")
+}
+
+model Enrollment {
+  id          String           @id
+  courseId    String           @map("course_id")
+  studentId   String           @map("student_id")
+  teacherUid  String           @map("teacher_uid")
+  status      EnrollmentStatus
+  enrolledAt  DateTime         @map("enrolled_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  activePeriods EnrollmentPeriod[]
+
+  @@index([courseId])
+  @@index([studentId])
+  @@index([teacherUid])
+  @@map("enrollments")
+}
+
+model EnrollmentPeriod {
+  id           Int       @id @default(autoincrement())
+  enrollmentId String    @map("enrollment_id")
+  startedAt    DateTime  @map("started_at")
+  endedAt      DateTime? @map("ended_at")
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([enrollmentId])
+  @@map("enrollment_periods")
+}
+
+model Schedule {
+  id         String         @id
+  courseId   String         @map("course_id")
+  dayOfWeek  Int            @map("day_of_week")
+  startTime  String         @map("start_time")
+  endTime    String         @map("end_time")
+  classroom  String         @default("")
+  validFrom  String         @map("valid_from")
+  validTo    String?        @map("valid_to")
+  status     ScheduleStatus
+  createdAt  DateTime       @default(now()) @map("created_at")
+  updatedAt  DateTime       @updatedAt @map("updated_at")
+
+  @@index([courseId])
+  @@map("schedules")
+}
+
+model ScheduleVersion {
+  id         String         @id
+  scheduleId String         @map("schedule_id")
+  version    Int
+  courseId   String         @map("course_id")
+  teacherUid String         @map("teacher_uid")
+  dayOfWeek  Int            @map("day_of_week")
+  startTime  String         @map("start_time")
+  endTime    String         @map("end_time")
+  classroom  String         @default("")
+  validFrom  String         @map("valid_from")
+  validTo    String?        @map("valid_to")
+  status     ScheduleStatus
+  createdAt  DateTime       @default(now()) @map("created_at")
+  createdBy  String?        @map("created_by")
+  updatedAt  DateTime       @updatedAt @map("updated_at")
+  updatedBy  String?        @map("updated_by")
+
+  @@unique([scheduleId, version])
+  @@index([courseId])
+  @@index([teacherUid])
+  @@map("schedule_versions")
+}
+
+model AcademicCalendarEntry {
+  id        String               @id
+  dateKey   String               @map("date_key")
+  kind      AcademicCalendarKind
+  courseIds String[]             @map("course_ids")
+  reason    String
+  active    Boolean              @default(true)
+  createdAt DateTime             @default(now()) @map("created_at")
+  createdBy String               @map("created_by")
+  updatedAt DateTime             @updatedAt @map("updated_at")
+  updatedBy String               @map("updated_by")
+
+  @@index([dateKey])
+  @@map("academic_calendar")
+}
+
+model ScheduleException {
+  id           String                @id
+  scheduleId   String                @map("schedule_id")
+  dateKey      String                @map("date_key")
+  type         ScheduleExceptionType
+  newDateKey   String?               @map("new_date_key")
+  newStartTime String?               @map("new_start_time")
+  newEndTime   String?               @map("new_end_time")
+  classroom    String?
+  reason       String
+  createdAt    DateTime              @default(now()) @map("created_at")
+  createdBy    String                @map("created_by")
+
+  @@index([scheduleId, dateKey])
+  @@map("schedule_exceptions")
+}
+
+model ScheduleAuditEntry {
+  id              String               @id
+  target          ScheduleAuditTarget
+  targetId        String               @map("target_id")
+  action          ScheduleAuditAction
+  actorUid        String               @map("actor_uid")
+  actorRole       AuditRole            @map("actor_role")
+  scheduleId      String?              @map("schedule_id")
+  courseId        String?              @map("course_id")
+  previousVersion Int?                 @map("previous_version")
+  version         Int?
+  effectiveFrom   String?              @map("effective_from")
+  dateKey         String?              @map("date_key")
+  reason          String
+  createdAt       DateTime             @default(now()) @map("created_at")
+
+  @@index([scheduleId])
+  @@index([courseId])
+  @@map("schedule_audit")
+}
+
+model ClassSession {
+  id                   String        @id
+  courseId             String        @map("course_id")
+  scheduleId           String        @map("schedule_id")
+  teacherUid           String        @map("teacher_uid")
+  dateKey              String        @map("date_key")
+  startsAt             DateTime      @map("starts_at")
+  closesAt             DateTime      @map("closes_at")
+  status               SessionStatus
+  openedBy               String?       @map("opened_by")
+  closedAt               DateTime?     @map("closed_at")
+  automaticallyPrepared  Boolean       @default(false) @map("automatically_prepared")
+  absencesGeneratedAt    DateTime?     @map("absences_generated_at")
+  absencesGeneratedBy    String?       @map("absences_generated_by")
+  location               Json?
+  createdAt              DateTime      @default(now()) @map("created_at")
+  updatedAt              DateTime      @updatedAt @map("updated_at")
+
+  @@index([courseId, dateKey])
+  @@index([teacherUid, dateKey])
+  @@index([status])
+  @@map("sessions")
+}
+
+model Attendance {
+  id          String           @id
+  sessionId   String           @map("session_id")
+  courseId    String           @map("course_id")
+  studentId   String           @map("student_id")
+  teacherUid  String           @map("teacher_uid")
+  status      AttendanceStatus
+  origin      AttendanceOrigin
+  markedAt              DateTime         @map("marked_at")
+  validatedBy           String?          @map("validated_by")
+  qrVersion             String?          @map("qr_version")
+  tokenSlot             Int?             @map("token_slot")
+  locationStatus        String?          @map("location_status")
+  locationAccuracyMeters Int?            @map("location_accuracy_meters")
+  createdAt             DateTime         @default(now()) @map("created_at")
+
+  @@unique([sessionId, studentId])
+  @@index([courseId])
+  @@index([studentId])
+  @@map("attendance")
+}
+
+model AttendanceAudit {
+  id             String           @id
+  attendanceId   String           @map("attendance_id")
+  sessionId      String           @map("session_id")
+  courseId       String           @map("course_id")
+  studentId      String           @map("student_id")
+  requestId      String           @map("request_id")
+  actorUid       String           @map("actor_uid")
+  actorRole      AuditRole        @map("actor_role")
+  previousStatus String           @map("previous_status")
+  newStatus      AttendanceStatus @map("new_status")
+  reason         String
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  @@index([attendanceId])
+  @@map("attendance_audit")
+}
+
+model Notification {
+  id        String           @id
+  userUid   String           @map("user_uid")
+  title     String
+  body      String
+  type      NotificationType
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  @@index([userUid, read])
+  @@map("notifications")
+}
+
+model EnrollmentCode {
+  code      String   @id
+  courseId  String   @map("course_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([courseId])
+  @@map("enrollment_codes")
+}
+
+model EnrollmentRateLimit {
+  key             String    @id
+  windowStartedAt DateTime? @map("window_started_at")
+  count           Int       @default(0)
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@map("enrollment_rate_limits")
+}
+
+model QrRateLimit {
+  uid             String   @id
+  windowStartedAt DateTime @map("window_started_at")
+  count           Int      @default(0)
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("qr_rate_limits")
+}
+
+model AttendanceSettings {
+  id              String   @id @default("attendance")
+  presentMinutes  Int      @map("present_minutes")
+  lateMinutes     Int      @map("late_minutes")
+  qrWindowSeconds Int      @map("qr_window_seconds")
+  timezone        String   @default("America/Lima")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("attendance_settings")
+}
+
+model AttendanceTick {
+  id           String   @id @default("attendance-tick")
+  lastTickAt   DateTime @map("last_tick_at")
+  lastDateKey  String?  @map("last_date_key")
+  lastCounters Json?    @map("last_counters")
+  runs         Int      @default(0)
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("attendance_tick")
+}

@@ -30,3 +30,5 @@ verifyDepsBeforeRun: false
 allowBuilds:
   '@firebase/util': false
   protobufjs: false
+  '@prisma/engines': true
+  prisma: true

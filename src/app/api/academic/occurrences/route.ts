@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { requireActiveAccount } from '@/backend/lib/identity-store'
 import {
   HttpError,
   requireRoles,
@@ -7,7 +7,6 @@ import {
   verifyRequestActor,
 } from '@/backend/lib/firebase/server-auth'
 import { readOccurrencesForDate } from '@/backend/modules/academic/services/occurrence-queries'
-import { COLLECTIONS } from '@/shared/models/collections'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -34,14 +33,10 @@ export async function GET(request: Request) {
     requireVerifiedEmail(actor)
     requireRoles(actor, READ_ROLES)
 
-    const account = await getAdminFirestore().collection(COLLECTIONS.users).doc(actor.uid).get()
-    if (account.get('status') !== 'activo' || account.get('role') !== actor.role) {
-      throw new HttpError(
-        403,
-        'inactive-account',
-        'La cuenta debe estar activa y tener el rol vigente.',
-      )
-    }
+    await requireActiveAccount(actor.uid, {
+      role: actor.role,
+      message: 'La cuenta debe estar activa y tener el rol vigente.',
+    })
 
     const params = new URL(request.url).searchParams
     const dates = params.getAll('dateKey')

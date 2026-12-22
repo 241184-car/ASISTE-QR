@@ -1,5 +1,10 @@
 import 'server-only'
+import { getPrisma } from '@/backend/lib/db'
 import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
+import { logServerError } from '@/backend/lib/observability'
+import { readCoursesWithLocation } from '@/backend/lib/academic-store'
+import { sessionRawFromSql } from '@/backend/lib/session-store'
 import { HttpError, requireRoles, type ServerActor } from '@/backend/lib/firebase/server-auth'
 import { mapClassSession, mapCourse } from '@/backend/modules/academic/services/mappers'
 import { readOccurrencesForDate } from '@/backend/modules/academic/services/occurrence-queries'
@@ -47,6 +52,13 @@ function tramoFor(occurrence: Occurrence, now: Date): MonitorTramo {
 async function readCoursesByIds(ids: readonly string[]): Promise<Map<string, RawCourse>> {
   const result = new Map<string, RawCourse>()
   if (ids.length === 0) return result
+  if (isPostgresBackendEnabled()) {
+    const entries = await readCoursesWithLocation([...ids])
+    for (const [id, entry] of entries) {
+      result.set(id, { course: entry.course, raw: entry.raw })
+    }
+    return result
+  }
   const db = getAdminFirestore()
   for (const group of chunks(ids, BATCH_SIZE)) {
     const snapshots = await db.getAll(
@@ -67,8 +79,25 @@ async function readSessionRawByIds(
 ): Promise<Map<string, Record<string, unknown>>> {
   const result = new Map<string, Record<string, unknown>>()
   if (ids.length === 0) return result
+  const unique = [...new Set(ids)]
+  if (isPostgresBackendEnabled()) {
+    try {
+      const rows = await getPrisma().classSession.findMany({
+        where: { id: { in: unique } },
+      })
+      for (const row of rows) {
+        const raw = sessionRawFromSql(row)
+        const session = mapClassSession(row.id, raw)
+        if (!session) continue
+        result.set(row.id, raw)
+      }
+      return result
+    } catch (error) {
+      logServerError('qr-monitor:sessions', error, { count: unique.length })
+    }
+  }
   const db = getAdminFirestore()
-  for (const group of chunks(ids, BATCH_SIZE)) {
+  for (const group of chunks(unique, BATCH_SIZE)) {
     const snapshots = await db.getAll(
       ...group.map((id) => db.collection(COLLECTIONS.sessions).doc(id)),
     )

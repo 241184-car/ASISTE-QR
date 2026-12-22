@@ -1,5 +1,19 @@
 import 'server-only'
-import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import {
+  readCourse,
+  readCourseEnrollments,
+  readCoursesByTeacher,
+  readTeacherEnrollments,
+} from '@/backend/lib/academic-store'
+import { readStudentProfiles, requireActiveAccount } from '@/backend/lib/identity-store'
+import { readSchedule, readSchedulesByCourseIds } from '@/backend/lib/schedule-store'
+import {
+  readAttendanceBySession,
+  readAttendanceByTeacher,
+  readAttendanceSettingsDocument,
+  readSession,
+  readSessionsByTeacher,
+} from '@/backend/lib/session-store'
 import {
   HttpError,
   requireRoles,
@@ -13,20 +27,7 @@ import {
   prepareTeacherSessions,
 } from '@/backend/modules/academic/services/session-preparation'
 import { readOccurrencesForDate } from '@/backend/modules/academic/services/occurrence-queries'
-import {
-  mapAttendance,
-  mapAttendanceSettings,
-  mapClassSession,
-  mapCourse,
-  mapEnrollment,
-  mapSchedule,
-  mapStudent,
-} from '@/backend/modules/academic/services/mappers'
-import {
-  ATTENDANCE_SETTINGS_DOC,
-  COLLECTIONS,
-  SETTINGS_COLLECTION,
-} from '@/shared/models/collections'
+import { mapAttendanceSettings } from '@/backend/modules/academic/services/mappers'
 import { assertIdPart, sessionDocId } from '@/shared/models/ids'
 import { attendanceWindow, limaDateParts, limaDateTime } from '@/shared/attendance/rules'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
@@ -82,107 +83,36 @@ export async function verifyPanelTeacher(request: Request): Promise<ServerActor>
   requireVerifiedEmail(actor)
   requireRoles(actor, TEACHER)
 
-  const account = await getAdminFirestore().collection(COLLECTIONS.users).doc(actor.uid).get()
-  if (account.get('status') !== 'activo' || account.get('role') !== 'docente') {
-    throw new HttpError(403, 'inactive-account', 'La cuenta docente debe estar activa.')
-  }
+  await requireActiveAccount(actor.uid, {
+    role: 'docente',
+    message: 'La cuenta docente debe estar activa.',
+  })
   return actor
 }
 
 async function readTeacherCourses(actor: ServerActor): Promise<Course[]> {
-  const snapshot = await getAdminFirestore()
-    .collection(COLLECTIONS.courses)
-    .where('teacherUid', '==', actor.uid)
-    .orderBy('code')
-    .limit(MAX_COURSES)
-    .get()
-
-  return snapshot.docs.flatMap((document) => {
-    const course = mapCourse(document.id, document.data())
-    return course ? [course] : []
-  })
+  return readCoursesByTeacher(actor.uid, MAX_COURSES)
 }
 
 async function readTeacherSchedules(courseIds: string[]): Promise<Schedule[]> {
   if (courseIds.length === 0) return []
-  const db = getAdminFirestore()
-  const schedules: Schedule[] = []
-
-  for (const group of chunk(courseIds, 10)) {
-    const snapshot = await db
-      .collection(COLLECTIONS.schedules)
-      .where('courseId', 'in', group)
-      .orderBy('dayOfWeek')
-      .orderBy('startTime')
-      .get()
-    schedules.push(
-      ...snapshot.docs.flatMap((document) => {
-        const schedule = mapSchedule(document.id, document.data())
-        return schedule ? [schedule] : []
-      }),
-    )
-  }
-
-  return schedules
+  return readSchedulesByCourseIds(courseIds)
 }
 
-async function readTeacherEnrollments(actor: ServerActor): Promise<Enrollment[]> {
-  const snapshot = await getAdminFirestore()
-    .collection(COLLECTIONS.enrollments)
-    .where('teacherUid', '==', actor.uid)
-    .limit(MAX_ENROLLMENTS)
-    .get()
-
-  return snapshot.docs.flatMap((document) => {
-    const enrollment = mapEnrollment(document.id, document.data())
-    return enrollment ? [enrollment] : []
-  })
+async function readTeacherEnrollmentsList(actor: ServerActor): Promise<Enrollment[]> {
+  return readTeacherEnrollments(actor.uid, MAX_ENROLLMENTS)
 }
 
 async function readTeacherSessions(actor: ServerActor): Promise<ClassSession[]> {
-  const snapshot = await getAdminFirestore()
-    .collection(COLLECTIONS.sessions)
-    .where('teacherUid', '==', actor.uid)
-    .orderBy('dateKey', 'desc')
-    .limit(MAX_SESSIONS)
-    .get()
-
-  return snapshot.docs.flatMap((document) => {
-    const session = mapClassSession(document.id, document.data())
-    return session ? [session] : []
-  })
+  return readSessionsByTeacher(actor.uid, MAX_SESSIONS)
 }
 
 async function readTeacherAttendance(actor: ServerActor): Promise<AttendanceRecord[]> {
-  const snapshot = await getAdminFirestore()
-    .collection(COLLECTIONS.attendance)
-    .where('teacherUid', '==', actor.uid)
-    .orderBy('markedAt', 'desc')
-    .limit(MAX_ATTENDANCE)
-    .get()
-
-  return snapshot.docs.flatMap((document) => {
-    const record = mapAttendance(document.id, document.data())
-    return record ? [record] : []
-  })
+  return readAttendanceByTeacher(actor.uid, MAX_ATTENDANCE)
 }
 
 async function readStudents(studentIds: string[]): Promise<Map<string, StudentProfile>> {
-  const unique = [...new Set(studentIds)]
-  const profiles = new Map<string, StudentProfile>()
-  if (unique.length === 0) return profiles
-
-  const db = getAdminFirestore()
-  for (const group of chunk(unique, 100)) {
-    const documents = await db.getAll(
-      ...group.map((studentId) => db.collection(COLLECTIONS.students).doc(studentId)),
-    )
-    for (const document of documents) {
-      const profile = mapStudent(document.id, document.data())
-      if (profile) profiles.set(document.id, profile)
-    }
-  }
-  return profiles
+  return readStudentProfiles(studentIds)
 }
 
 function countRecords(records: AttendanceRecord[]) {
@@ -278,20 +208,19 @@ function computeStats(
 export async function readTeacherPanel(actor: ServerActor): Promise<TeacherPanelSnapshot> {
   requireRoles(actor, TEACHER)
 
-  const db = getAdminFirestore()
   const now = new Date()
   const todayKey = limaDateParts(now).dateKey
   const [courses, enrollments, sessions, attendance, settingsSnapshot, dayOccurrences] =
     await Promise.all([
       readTeacherCourses(actor),
-      readTeacherEnrollments(actor),
+      readTeacherEnrollmentsList(actor),
       readTeacherSessions(actor),
       readTeacherAttendance(actor),
-      db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).get(),
+      readAttendanceSettingsDocument(),
       readOccurrencesForDate(actor, todayKey, undefined, now),
     ])
   const schedules = await readTeacherSchedules(courses.map((course) => course.id))
-  const settings = mapAttendanceSettings(settingsSnapshot.data())
+  const settings = settingsSnapshot.exists ? mapAttendanceSettings(settingsSnapshot.data) : null
 
   const courseMap = new Map(courses.map((course) => [course.id, course]))
   const activeEnrollments = enrollments.filter((enrollment) => enrollment.status === 'activo')
@@ -450,9 +379,7 @@ function safeId(value: unknown, label: string): string {
 }
 
 async function requireOwnedSession(actor: ServerActor, sessionId: string) {
-  const db = getAdminFirestore()
-  const snapshot = await db.collection(COLLECTIONS.sessions).doc(sessionId).get()
-  const session = snapshot.exists ? mapClassSession(snapshot.id, snapshot.data()) : null
+  const session = await readSession(sessionId)
   if (!session || session.teacherUid !== actor.uid) {
     notFound('La sesión no existe o no pertenece a tus cursos.')
   }
@@ -467,27 +394,16 @@ export async function readTeacherSessionDetail(
 
   const id = safeId(sessionId, 'sesión')
   const session = await requireOwnedSession(actor, id)
-  const db = getAdminFirestore()
 
-  const [courseSnapshot, attendanceSnapshot, enrollmentSnapshot, settingsSnapshot] =
-    await Promise.all([
-      db.collection(COLLECTIONS.courses).doc(session.courseId).get(),
-      db.collection(COLLECTIONS.attendance).where('sessionId', '==', id).orderBy('markedAt').get(),
-      db.collection(COLLECTIONS.enrollments).where('courseId', '==', session.courseId).get(),
-      db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).get(),
-    ])
-  const settings = mapAttendanceSettings(settingsSnapshot.data())
-
-  const course = courseSnapshot.exists ? mapCourse(courseSnapshot.id, courseSnapshot.data()) : null
-  const records = attendanceSnapshot.docs.flatMap((document) => {
-    const record = mapAttendance(document.id, document.data())
-    return record ? [record] : []
-  })
+  const [course, records, courseEnrollments, settingsSnapshot] = await Promise.all([
+    readCourse(session.courseId),
+    readAttendanceBySession(id),
+    readCourseEnrollments(session.courseId),
+    readAttendanceSettingsDocument(),
+  ])
+  const settings = settingsSnapshot.exists ? mapAttendanceSettings(settingsSnapshot.data) : null
   const byStudent = new Map(records.map((record) => [record.studentId, record]))
-  const enrollments = enrollmentSnapshot.docs.flatMap((document) => {
-    const enrollment = mapEnrollment(document.id, document.data())
-    return enrollment && enrollment.status === 'activo' ? [enrollment] : []
-  })
+  const enrollments = courseEnrollments.filter((enrollment) => enrollment.status === 'activo')
   const profiles = await readStudents(enrollments.map((enrollment) => enrollment.studentId))
 
   const rows: TeacherAttendanceRow[] = enrollments
@@ -540,18 +456,13 @@ async function openTeacherSession(
   const scheduleId = safeId(input.scheduleId, 'horario')
   const dateKey = parseDateKey(input.dateKey)
 
-  const db = getAdminFirestore()
-  const [scheduleSnapshot, today] = await Promise.all([
-    db.collection(COLLECTIONS.schedules).doc(scheduleId).get(),
+  const [schedule, today] = await Promise.all([
+    readSchedule(scheduleId),
     Promise.resolve(limaDateParts(new Date())),
   ])
-  const schedule = scheduleSnapshot.exists
-    ? mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
-    : null
   if (!schedule) notFound('El horario no existe.')
 
-  const courseSnapshot = await db.collection(COLLECTIONS.courses).doc(schedule.courseId).get()
-  const course = courseSnapshot.exists ? mapCourse(courseSnapshot.id, courseSnapshot.data()) : null
+  const course = await readCourse(schedule.courseId)
   if (!course) notFound('El curso del horario no existe.')
   if (course.teacherUid !== actor.uid) {
     throw new HttpError(403, 'forbidden', 'El curso no está asignado a tu cuenta.')

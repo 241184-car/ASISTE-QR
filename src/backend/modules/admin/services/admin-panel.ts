@@ -1,6 +1,17 @@
 import 'server-only'
 import { FieldPath, FieldValue } from 'firebase-admin/firestore'
 import { getAdminAuth, getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
+import {
+  listStudentsPage,
+  listTeachersPage,
+  listUsersPage,
+  readAppUser,
+  requireActiveAccount,
+} from '@/backend/lib/identity-store'
+import { listCoursesPage, listEnrollmentsPage } from '@/backend/lib/academic-store'
+import { listNotificationsPage, readAttendanceSettingsDocument } from '@/backend/lib/session-store'
+import { saveAcademicProfileSql } from '@/backend/modules/identity/services/accounts-sql'
 import {
   HttpError,
   requireRoles,
@@ -50,10 +61,10 @@ export async function verifyPanelAdministrator(request: Request): Promise<Server
   requireVerifiedEmail(actor)
   requireRoles(actor, ['administrador'])
 
-  const account = await getAdminFirestore().collection(COLLECTIONS.users).doc(actor.uid).get()
-  if (account.get('status') !== 'activo') {
-    throw new HttpError(403, 'inactive-account', 'La cuenta administrativa debe estar activa.')
-  }
+  await requireActiveAccount(actor.uid, {
+    role: 'administrador',
+    message: 'La cuenta administrativa debe estar activa.',
+  })
   return actor
 }
 
@@ -166,8 +177,12 @@ export async function readAdminPage(
   requireRoles(actor, ['administrador'])
   const db = getAdminFirestore()
   if (resource === 'settings') {
-    const snapshot = await db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).get()
-    return { rows: [], nextCursor: null, settings: mapAttendanceSettings(snapshot.data()) }
+    const snapshot = await readAttendanceSettingsDocument()
+    return {
+      rows: [],
+      nextCursor: null,
+      settings: snapshot.exists && snapshot.data ? mapAttendanceSettings(snapshot.data) : null,
+    }
   }
 
   let query = db
@@ -175,6 +190,82 @@ export async function readAdminPage(
     .orderBy(FieldPath.documentId())
     .limit(PAGE_SIZE + 1)
   if (cursor) query = query.startAfter(cursor)
+
+  if (isPostgresBackendEnabled() && resource === 'users') {
+    const page = await listUsersPage(cursor, PAGE_SIZE)
+    return {
+      rows: page.items.map((user) => ({
+        id: user.uid,
+        title: user.fullName,
+        detail: user.email,
+        status: user.status,
+        role: user.role,
+      })),
+      nextCursor: page.nextCursor,
+    }
+  }
+  if (isPostgresBackendEnabled() && resource === 'teachers') {
+    const page = await listTeachersPage(cursor, PAGE_SIZE)
+    return {
+      rows: page.items.map((teacher) => ({
+        id: teacher.uid,
+        title: normalizeText(teacher.fullName) || teacher.fullName,
+        detail: teacher.code + ' · ' + displayTeacherDepartment(teacher.department),
+        status: teacher.status,
+      })),
+      nextCursor: page.nextCursor,
+    }
+  }
+  if (isPostgresBackendEnabled() && resource === 'students') {
+    const page = await listStudentsPage(cursor, PAGE_SIZE)
+    return {
+      rows: page.items.map((student) => ({
+        id: student.uid,
+        title: student.fullName,
+        detail: student.code + ' · ' + student.program,
+        status: student.status,
+      })),
+      nextCursor: page.nextCursor,
+    }
+  }
+  if (isPostgresBackendEnabled() && resource === 'courses') {
+    const page = await listCoursesPage(cursor, PAGE_SIZE)
+    return {
+      rows: page.items.map((course) => ({
+        id: course.id,
+        title: course.code + ' · ' + course.name,
+        detail: course.period + ' · Docente: ' + course.teacherUid,
+        status: course.status,
+        code: course.enrollmentCode || undefined,
+      })),
+      nextCursor: page.nextCursor,
+    }
+  }
+  if (isPostgresBackendEnabled() && resource === 'enrollments') {
+    const page = await listEnrollmentsPage(cursor, PAGE_SIZE)
+    return {
+      rows: page.items.map((enrollment) => ({
+        id: enrollment.id,
+        title: 'Estudiante: ' + enrollment.studentId,
+        detail: 'Curso: ' + enrollment.courseId,
+        status: enrollment.status,
+      })),
+      nextCursor: page.nextCursor,
+    }
+  }
+  if (isPostgresBackendEnabled() && resource === 'notifications') {
+    const page = await listNotificationsPage(cursor, PAGE_SIZE)
+    return {
+      rows: page.items.map((notice) => ({
+        id: notice.id,
+        title: notice.title,
+        detail: notice.body + ' · Destinatario: ' + notice.userUid,
+        status: notice.read ? 'Leído' : 'Pendiente',
+      })),
+      nextCursor: page.nextCursor,
+    }
+  }
+
   const snapshot = await query.get()
   const page = snapshot.docs.slice(0, PAGE_SIZE)
   return {
@@ -245,6 +336,9 @@ function optionalId(data: Record<string, unknown>, key: string): string | undefi
 }
 
 async function saveAcademicProfile(actor: ServerActor, data: Record<string, unknown>) {
+  if (isPostgresBackendEnabled()) {
+    return saveAcademicProfileSql(actor, data)
+  }
   const uid = id(data, 'uid')
   const code = normalizeText(text(data, 'code', 40))
   if (!code) return invalid('Revisa el campo code.')
@@ -361,8 +455,8 @@ export async function runAdminPanelCommand(
     }
     case 'notification': {
       const userUid = id(data, 'userUid')
-      const user = await getAdminFirestore().collection(COLLECTIONS.users).doc(userUid).get()
-      if (!user.exists) throw new HttpError(404, 'not-found', 'El destinatario no existe.')
+      const user = await readAppUser(userUid)
+      if (!user) throw new HttpError(404, 'not-found', 'El destinatario no existe.')
       await createNotification(actor, {
         userUid,
         title: text(data, 'title', 120),

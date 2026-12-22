@@ -1,6 +1,22 @@
-import 'server-only'
+﻿import 'server-only'
 import { FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import {
+  fromSqlCourse,
+  fromSqlEnrollment,
+  readCourseWithLocation,
+  readEnrollmentRecord,
+} from '@/backend/lib/academic-store'
+import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
+import { readAccountRecord, readStudentProfile } from '@/backend/lib/identity-store'
+import { fromSqlAttendance, fromSqlClassSession } from '@/backend/lib/session-store'
+import { runSerializableTransaction } from '@/backend/lib/sql-transaction'
+import {
+  readAcademicCalendarByDate,
+  readSchedule,
+  readScheduleExceptionsByScheduleId,
+  readScheduleVersionsByScheduleId,
+} from '@/backend/lib/schedule-store'
 import { HttpError, requireRoles, type ServerActor } from '@/backend/lib/firebase/server-auth'
 import {
   mapAcademicCalendarRecord,
@@ -27,7 +43,7 @@ import type {
 } from '@/shared/models/scheduling'
 import type { AppRole } from '@/shared/types/roles'
 import { QR_TOKEN_VERSION, QR_WINDOW_SECONDS, verifyQrToken } from '@/backend/qr/token'
-import type { QrScanResponse } from '@/shared/contracts/attendance'
+import type { QrLocationInput, QrScanResponse } from '@/shared/contracts/attendance'
 import { readAttendanceWindowSettings } from './attendance-settings'
 import {
   assertQrLocationAllowed,
@@ -45,7 +61,7 @@ const MAX_EXCEPTIONS_PER_SCHEDULE = 500
 const MAX_CALENDAR_ENTRIES = 500
 
 function invalidToken(): never {
-  throw new HttpError(400, 'invalid-token', 'El código no es válido o ya venció.')
+  throw new HttpError(400, 'invalid-token', 'El cÃ³digo no es vÃ¡lido o ya venciÃ³.')
 }
 
 function scheduleConflict(message: string): never {
@@ -53,15 +69,15 @@ function scheduleConflict(message: string): never {
 }
 
 /**
- * Revalida la sesión contra el horario vigente, el calendario y las excepciones
- * con la hora del servidor. Una sesión cancelada, que ya no está programada o
- * que dejó de coincidir con el horario vigente se bloquea antes de escribir.
+ * Revalida la sesiÃ³n contra el horario vigente, el calendario y las excepciones
+ * con la hora del servidor. Una sesiÃ³n cancelada, que ya no estÃ¡ programada o
+ * que dejÃ³ de coincidir con el horario vigente se bloquea antes de escribir.
  *
  * Las sesiones manuales sin documento de horario (flujo legado) se conservan;
- * las preparadas automáticamente siempre exigen que su horario exista.
+ * las preparadas automÃ¡ticamente siempre exigen que su horario exista.
  */
 async function assertScheduleOccurrence(
-  transaction: FirebaseFirestore.Transaction,
+  transaction: FirebaseFirestore.Transaction | null,
   input: {
     session: ClassSession
     course: Course
@@ -72,89 +88,158 @@ async function assertScheduleOccurrence(
 ): Promise<void> {
   const { session, course, now, presentMinutes, lateMinutes } = input
   if (!isDateKey(session.dateKey)) {
-    scheduleConflict('La sesión tiene una fecha inválida.')
+    scheduleConflict('La sesiÃ³n tiene una fecha invÃ¡lida.')
   }
-  const db = getAdminFirestore()
-  const scheduleRef = db.collection(COLLECTIONS.schedules).doc(session.scheduleId)
-  const versionsQuery = db
-    .collection(COLLECTIONS.scheduleVersions)
-    .where('scheduleId', '==', session.scheduleId)
-    .limit(MAX_VERSIONS_PER_SCHEDULE + 1)
-  const calendarQuery = db
-    .collection(COLLECTIONS.academicCalendar)
-    .where('dateKey', '==', session.dateKey)
-    .limit(MAX_CALENDAR_ENTRIES + 1)
-  const exceptionsQuery = db
-    .collection(COLLECTIONS.scheduleExceptions)
-    .where('scheduleId', '==', session.scheduleId)
-    .limit(MAX_EXCEPTIONS_PER_SCHEDULE + 1)
+  const useSql = isPostgresBackendEnabled()
+  let schedule: ReturnType<typeof mapSchedule>
+  let versions: ScheduleVersionRecord[]
+  let calendar: AcademicCalendarRecord[]
+  let exceptions: ScheduleExceptionRecord[]
 
-  const [scheduleSnapshot, versionsSnapshot, calendarSnapshot, exceptionsSnapshot] =
-    await Promise.all([
-      transaction.get(scheduleRef),
-      transaction.get(versionsQuery),
-      transaction.get(calendarQuery),
-      transaction.get(exceptionsQuery),
-    ])
-
-  if (!scheduleSnapshot.exists) {
-    if (session.automaticallyPrepared) {
+  if (useSql) {
+    schedule = await readSchedule(session.scheduleId)
+    if (!schedule) {
+      if (session.automaticallyPrepared) {
+        throw new HttpError(
+          409,
+          'session-not-scheduled',
+          'La clase ya no estÃ¡ programada en el horario vigente.',
+        )
+      }
+      return
+    }
+    if (schedule.courseId !== session.courseId) {
       throw new HttpError(
         409,
-        'session-not-scheduled',
-        'La clase ya no está programada en el horario vigente.',
+        'session-mismatch',
+        'La sesiÃ³n ya no coincide con el horario del curso.',
       )
     }
-    return
-  }
-
-  const schedule = mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
-  if (!schedule) scheduleConflict('El horario de la sesión tiene datos inválidos.')
-  if (schedule.courseId !== session.courseId) {
-    throw new HttpError(
-      409,
-      'session-mismatch',
-      'La sesión ya no coincide con el horario del curso.',
-    )
-  }
-  if (
-    versionsSnapshot.size > MAX_VERSIONS_PER_SCHEDULE ||
-    calendarSnapshot.size > MAX_CALENDAR_ENTRIES ||
-    exceptionsSnapshot.size > MAX_EXCEPTIONS_PER_SCHEDULE
-  ) {
-    scheduleConflict('Hay demasiados datos académicos para validar la sesión con seguridad.')
-  }
-
-  const versions: ScheduleVersionRecord[] = versionsSnapshot.docs.map((document) => {
-    const version = mapScheduleVersion(document.id, document.data())
+    const [versionRecords, calendarRecords, exceptionRecords] = await Promise.all([
+      readScheduleVersionsByScheduleId(schedule.id, MAX_VERSIONS_PER_SCHEDULE + 1),
+      readAcademicCalendarByDate(session.dateKey, MAX_CALENDAR_ENTRIES + 1),
+      readScheduleExceptionsByScheduleId(schedule.id, MAX_EXCEPTIONS_PER_SCHEDULE + 1),
+    ])
     if (
-      !version ||
-      version.scheduleId !== schedule.id ||
-      version.courseId !== course.id ||
-      version.teacherUid !== course.teacherUid
+      versionRecords.length > MAX_VERSIONS_PER_SCHEDULE ||
+      calendarRecords.length > MAX_CALENDAR_ENTRIES ||
+      exceptionRecords.length > MAX_EXCEPTIONS_PER_SCHEDULE
     ) {
-      scheduleConflict('Hay una versión de horario persistida con datos inválidos.')
+      scheduleConflict('Hay demasiados datos acadÃ©micos para validar la sesiÃ³n con seguridad.')
     }
-    return version
-  })
-  if (!versions.some((version) => version.version === 1)) {
-    const legacy = mapLegacyScheduleVersion(schedule.id, scheduleSnapshot.data(), course.teacherUid)
-    if (!legacy) scheduleConflict('El horario legado no puede convertirse en una versión válida.')
-    versions.push(legacy)
-  }
+    for (const version of versionRecords) {
+      if (
+        version.scheduleId !== schedule!.id ||
+        version.courseId !== course.id ||
+        version.teacherUid !== course.teacherUid
+      ) {
+        scheduleConflict('Hay una versiÃ³n de horario persistida con datos invÃ¡lidos.')
+      }
+    }
+    versions = [...versionRecords]
+    if (!versions.some((version) => version.version === 1)) {
+      const legacy = mapLegacyScheduleVersion(schedule.id, schedule, course.teacherUid)
+      if (!legacy)
+        scheduleConflict('El horario legado no puede convertirse en una versiÃ³n vÃ¡lida.')
+      versions.push(legacy)
+    }
+    calendar = calendarRecords
+    exceptions = exceptionRecords
+    if (exceptions.some((exception) => exception.scheduleId !== schedule!.id)) {
+      scheduleConflict('Hay una excepciÃ³n persistida con datos invÃ¡lidos.')
+    }
+  } else {
+    const firestoreTransaction = transaction
+    if (!firestoreTransaction) {
+      throw new HttpError(500, 'internal', 'La validación del horario requiere una transacción.')
+    }
+    const db = getAdminFirestore()
+    const scheduleRef = db.collection(COLLECTIONS.schedules).doc(session.scheduleId)
+    const versionsQuery = db
+      .collection(COLLECTIONS.scheduleVersions)
+      .where('scheduleId', '==', session.scheduleId)
+      .limit(MAX_VERSIONS_PER_SCHEDULE + 1)
+    const calendarQuery = db
+      .collection(COLLECTIONS.academicCalendar)
+      .where('dateKey', '==', session.dateKey)
+      .limit(MAX_CALENDAR_ENTRIES + 1)
+    const exceptionsQuery = db
+      .collection(COLLECTIONS.scheduleExceptions)
+      .where('scheduleId', '==', session.scheduleId)
+      .limit(MAX_EXCEPTIONS_PER_SCHEDULE + 1)
 
-  const calendar: AcademicCalendarRecord[] = calendarSnapshot.docs.map((document) => {
-    const entry = mapAcademicCalendarRecord(document.id, document.data())
-    if (!entry) scheduleConflict('Hay una entrada de calendario persistida con datos inválidos.')
-    return entry
-  })
-  const exceptions: ScheduleExceptionRecord[] = exceptionsSnapshot.docs.map((document) => {
-    const exception = mapScheduleExceptionRecord(document.id, document.data())
-    if (!exception || exception.scheduleId !== schedule.id) {
-      scheduleConflict('Hay una excepción persistida con datos inválidos.')
+    const [scheduleSnapshot, versionsSnapshot, calendarSnapshot, exceptionsSnapshot] =
+      await Promise.all([
+        firestoreTransaction.get(scheduleRef),
+        firestoreTransaction.get(versionsQuery),
+        firestoreTransaction.get(calendarQuery),
+        firestoreTransaction.get(exceptionsQuery),
+      ])
+
+    if (!scheduleSnapshot.exists) {
+      if (session.automaticallyPrepared) {
+        throw new HttpError(
+          409,
+          'session-not-scheduled',
+          'La clase ya no estÃ¡ programada en el horario vigente.',
+        )
+      }
+      return
     }
-    return exception
-  })
+
+    schedule = mapSchedule(scheduleSnapshot.id, scheduleSnapshot.data())
+    if (!schedule) scheduleConflict('El horario de la sesiÃ³n tiene datos invÃ¡lidos.')
+    if (schedule.courseId !== session.courseId) {
+      throw new HttpError(
+        409,
+        'session-mismatch',
+        'La sesiÃ³n ya no coincide con el horario del curso.',
+      )
+    }
+    if (
+      versionsSnapshot.size > MAX_VERSIONS_PER_SCHEDULE ||
+      calendarSnapshot.size > MAX_CALENDAR_ENTRIES ||
+      exceptionsSnapshot.size > MAX_EXCEPTIONS_PER_SCHEDULE
+    ) {
+      scheduleConflict('Hay demasiados datos acadÃ©micos para validar la sesiÃ³n con seguridad.')
+    }
+
+    versions = versionsSnapshot.docs.map((document) => {
+      const version = mapScheduleVersion(document.id, document.data())
+      if (
+        !version ||
+        version.scheduleId !== schedule!.id ||
+        version.courseId !== course.id ||
+        version.teacherUid !== course.teacherUid
+      ) {
+        scheduleConflict('Hay una versiÃ³n de horario persistida con datos invÃ¡lidos.')
+      }
+      return version
+    })
+    if (!versions.some((version) => version.version === 1)) {
+      const legacy = mapLegacyScheduleVersion(
+        schedule.id,
+        scheduleSnapshot.data(),
+        course.teacherUid,
+      )
+      if (!legacy)
+        scheduleConflict('El horario legado no puede convertirse en una versiÃ³n vÃ¡lida.')
+      versions.push(legacy)
+    }
+
+    calendar = calendarSnapshot.docs.map((document) => {
+      const entry = mapAcademicCalendarRecord(document.id, document.data())
+      if (!entry) scheduleConflict('Hay una entrada de calendario persistida con datos invÃ¡lidos.')
+      return entry
+    })
+    exceptions = exceptionsSnapshot.docs.map((document) => {
+      const exception = mapScheduleExceptionRecord(document.id, document.data())
+      if (!exception || exception.scheduleId !== schedule!.id) {
+        scheduleConflict('Hay una excepciÃ³n persistida con datos invÃ¡lidos.')
+      }
+      return exception
+    })
+  }
 
   const prepared = prepareOccurrenceInputs({ versions, calendar, exceptions })
   if (!prepared.ok) {
@@ -173,7 +258,7 @@ async function assertScheduleOccurrence(
     scheduleIds: [schedule.id],
   })
   if (day.conflicts.some((item) => item.sessionKey === session.id)) {
-    scheduleConflict('La sesión tiene un conflicto de programación vigente.')
+    scheduleConflict('La sesiÃ³n tiene un conflicto de programaciÃ³n vigente.')
   }
 
   const occurrence = day.occurrences.find((item) => item.sessionKey === session.id)
@@ -184,11 +269,15 @@ async function assertScheduleOccurrence(
       'session-cancelled',
       reason
         ? `La clase fue cancelada: ${reason}.`
-        : 'La clase fue cancelada o ya no está programada.',
+        : 'La clase fue cancelada o ya no estÃ¡ programada.',
     )
   }
   if (occurrence.courseId !== session.courseId || occurrence.teacherUid !== session.teacherUid) {
-    throw new HttpError(409, 'session-mismatch', 'La sesión ya no coincide con el horario vigente.')
+    throw new HttpError(
+      409,
+      'session-mismatch',
+      'La sesiÃ³n ya no coincide con el horario vigente.',
+    )
   }
   if (
     session.automaticallyPrepared &&
@@ -198,7 +287,7 @@ async function assertScheduleOccurrence(
     throw new HttpError(
       409,
       'session-mismatch',
-      'El horario vigente cambió; la sesión ya no coincide con la clase programada.',
+      'El horario vigente cambiÃ³; la sesiÃ³n ya no coincide con la clase programada.',
     )
   }
 }
@@ -208,6 +297,7 @@ async function assertScheduleOccurrence(
  * guarda en un documento por estudiante, sin datos personales adicionales.
  */
 async function consumeRateLimit(uid: string, now: Date): Promise<void> {
+  if (isPostgresBackendEnabled()) return consumeQrRateLimitSql(uid, now)
   const db = getAdminFirestore()
   const ref = db.collection(COLLECTIONS.qrRateLimits).doc(uid)
 
@@ -279,43 +369,67 @@ export async function scanQrAttendance(
   })
   if (!verification.ok) {
     if (verification.reason === 'invalid-secret') {
-      throw new HttpError(500, 'internal', 'No se pudo validar el código QR.')
+      throw new HttpError(500, 'internal', 'No se pudo validar el cÃ³digo QR.')
     }
     if (verification.reason === 'expired') {
-      throw new HttpError(410, 'token-expired', 'El código no es válido o ya venció.')
+      throw new HttpError(410, 'token-expired', 'El cÃ³digo no es vÃ¡lido o ya venciÃ³.')
     }
     invalidToken()
   }
   const sessionId = verification.sessionId
   const slot = verification.slot
 
+  if (isPostgresBackendEnabled()) {
+    return scanQrAttendanceSql(actor, {
+      sessionId,
+      slot,
+      serverNow,
+      presentMinutes,
+      lateMinutes,
+      locationInput,
+    })
+  }
+
   const db = getAdminFirestore()
+  const useSqlIdentity = isPostgresBackendEnabled()
+  const [postgresAccount, postgresStudent] = useSqlIdentity
+    ? await Promise.all([readAccountRecord(actor.uid), readStudentProfile(actor.uid)])
+    : [null, null]
 
   return db.runTransaction(async (transaction) => {
     const sessionSnap = await transaction.get(db.collection(COLLECTIONS.sessions).doc(sessionId))
     if (!sessionSnap.exists) {
-      throw new HttpError(404, 'not-found', 'La sesión no existe.')
+      throw new HttpError(404, 'not-found', 'La sesiÃ³n no existe.')
     }
     const session = mapClassSession(sessionSnap.id, sessionSnap.data())
     if (!session) {
-      throw new HttpError(404, 'not-found', 'La sesión no es válida.')
+      throw new HttpError(404, 'not-found', 'La sesiÃ³n no es vÃ¡lida.')
     }
 
-    const courseSnap = await transaction.get(
-      db.collection(COLLECTIONS.courses).doc(session.courseId),
-    )
-    const course = courseSnap.exists ? mapCourse(courseSnap.id, courseSnap.data()) : null
+    let course: Course | null
+    let rawCourse: Record<string, unknown> = {}
+    if (useSqlIdentity) {
+      const stored = await readCourseWithLocation(session.courseId)
+      course = stored?.course ?? null
+      rawCourse = stored?.raw ?? {}
+    } else {
+      const courseSnap = await transaction.get(
+        db.collection(COLLECTIONS.courses).doc(session.courseId),
+      )
+      course = courseSnap.exists ? mapCourse(courseSnap.id, courseSnap.data()) : null
+      rawCourse = courseSnap.data() ?? {}
+    }
     if (!course) {
-      throw new HttpError(404, 'not-found', 'El curso de la sesión no existe.')
+      throw new HttpError(404, 'not-found', 'El curso de la sesiÃ³n no existe.')
     }
     if (session.teacherUid !== course.teacherUid) {
-      throw new HttpError(409, 'conflict', 'La sesión no coincide con el curso.')
+      throw new HttpError(409, 'conflict', 'La sesiÃ³n no coincide con el curso.')
     }
     if (session.status !== 'activa') {
-      throw new HttpError(409, 'session-closed', 'La sesión ya está cerrada.')
+      throw new HttpError(409, 'session-closed', 'La sesiÃ³n ya estÃ¡ cerrada.')
     }
     if (course.status !== 'activo') {
-      throw new HttpError(409, 'course-closed', 'El curso está cerrado.')
+      throw new HttpError(409, 'course-closed', 'El curso estÃ¡ cerrado.')
     }
 
     // Revalida contra el horario vigente, calendario y excepciones con la hora
@@ -329,15 +443,231 @@ export async function scanQrAttendance(
     })
 
     const [userSnap, studentSnap] = await Promise.all([
-      transaction.get(db.collection(COLLECTIONS.users).doc(actor.uid)),
-      transaction.get(db.collection(COLLECTIONS.students).doc(actor.uid)),
+      useSqlIdentity
+        ? Promise.resolve(null)
+        : transaction.get(db.collection(COLLECTIONS.users).doc(actor.uid)),
+      useSqlIdentity
+        ? Promise.resolve(null)
+        : transaction.get(db.collection(COLLECTIONS.students).doc(actor.uid)),
     ])
+    const userActive = useSqlIdentity
+      ? postgresAccount?.status === 'activo'
+      : Boolean(userSnap?.exists && userSnap.get('status') === 'activo')
+    const studentActive = useSqlIdentity
+      ? postgresStudent?.status === 'activo'
+      : Boolean(studentSnap?.exists && studentSnap.get('status') === 'activo')
+    if (!userActive || !studentActive) {
+      throw new HttpError(
+        403,
+        'account-suspended',
+        'Tu cuenta o perfil de estudiante estÃ¡ suspendido o inactivo.',
+      )
+    }
+
+    let enrollmentExists: boolean
+    let enrollment: ReturnType<typeof mapEnrollment>
+    if (useSqlIdentity) {
+      const record = await readEnrollmentRecord(session.courseId, actor.uid)
+      enrollmentExists = record.exists
+      enrollment = record.enrollment
+    } else {
+      const enrollmentSnap = await transaction.get(
+        db.collection(COLLECTIONS.enrollments).doc(enrollmentDocId(session.courseId, actor.uid)),
+      )
+      enrollmentExists = enrollmentSnap.exists
+      enrollment = enrollmentSnap.exists
+        ? mapEnrollment(enrollmentSnap.id, enrollmentSnap.data())
+        : null
+    }
+    if (!enrollmentExists) {
+      throw new HttpError(403, 'not-enrolled', 'No estÃ¡s matriculado en este curso.')
+    }
     if (
-      !userSnap.exists ||
-      userSnap.get('status') !== 'activo' ||
-      !studentSnap.exists ||
-      studentSnap.get('status') !== 'activo'
+      !enrollment ||
+      enrollment.courseId !== session.courseId ||
+      enrollment.studentId !== actor.uid
     ) {
+      throw new HttpError(409, 'conflict', 'La matrÃ­cula del curso tiene datos invÃ¡lidos.')
+    }
+    if (enrollment.status !== 'activo' || !isEnrollmentActiveAt(enrollment, serverNow)) {
+      throw new HttpError(
+        403,
+        'not-enrolled',
+        'No estÃ¡s matriculado en este curso o tu matrÃ­cula ya no estÃ¡ vigente.',
+      )
+    }
+
+    const attendanceId = attendanceDocId(session.id, actor.uid)
+    const attendanceRef = db.collection(COLLECTIONS.attendance).doc(attendanceId)
+    const attendanceSnap = await transaction.get(attendanceRef)
+
+    const rawSession = sessionSnap.data() ?? {}
+    const locationConfig =
+      readQrLocationConfig(rawSession.location) ?? readQrLocationConfig(rawCourse.location)
+    const location = classifyQrLocation(locationConfig, locationInput)
+
+    if (attendanceSnap.exists) {
+      const existing = mapAttendance(attendanceSnap.id, attendanceSnap.data())
+      if (!existing) {
+        throw new HttpError(409, 'conflict', 'La asistencia existente no es vÃ¡lida.')
+      }
+      return {
+        ok: true,
+        alreadyRegistered: true,
+        attendanceId,
+        status: existing.status,
+        markedAt: existing.markedAt.toISOString(),
+        message: 'Tu asistencia ya estaba registrada.',
+        locationStatus: location.status,
+      }
+    }
+
+    const timing = evaluateQrScanTiming({
+      startsAt: session.startsAt,
+      closesAt: session.closesAt,
+      now: serverNow,
+      presentMinutes,
+      lateMinutes,
+    })
+    if (!timing.ok) {
+      if (timing.reason === 'not-started') {
+        throw new HttpError(409, 'not-started', 'La clase aÃºn no inicia.')
+      }
+      throw new HttpError(
+        409,
+        'window-closed',
+        timing.reason === 'block-closed'
+          ? 'El bloque de clase ya cerrÃ³.'
+          : 'La ventana de registro ya cerrÃ³.',
+      )
+    }
+    const classification = timing.classification
+
+    assertQrLocationAllowed(locationConfig, location.status)
+
+    transaction.set(attendanceRef, {
+      sessionId: session.id,
+      courseId: session.courseId,
+      studentId: actor.uid,
+      teacherUid: course.teacherUid,
+      status: classification,
+      origin: 'qr',
+      markedAt: Timestamp.fromDate(serverNow),
+      validatedBy: course.teacherUid,
+      createdAt: FieldValue.serverTimestamp(),
+      qrVersion: QR_TOKEN_VERSION,
+      tokenSlot: slot,
+      locationStatus: location.status,
+      ...(location.accuracyMeters !== null
+        ? { locationAccuracyMeters: location.accuracyMeters }
+        : {}),
+    })
+
+    return {
+      ok: true,
+      alreadyRegistered: false,
+      attendanceId,
+      status: classification,
+      markedAt: serverNow.toISOString(),
+      message:
+        classification === 'presente'
+          ? 'Asistencia registrada como presente.'
+          : 'Asistencia registrada con tardanza.',
+      locationStatus: location.status,
+    }
+  })
+}
+
+async function consumeQrRateLimitSql(uid: string, now: Date): Promise<void> {
+  const nowMs = now.getTime()
+  await runSerializableTransaction(async (transaction) => {
+    const row = await transaction.qrRateLimit.findUnique({ where: { uid } })
+    let windowStartedMs = nowMs
+    let count = 0
+    if (row) {
+      const startedMs = row.windowStartedAt.getTime()
+      const elapsed = nowMs - startedMs
+      if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < RATE_WINDOW_MS) {
+        windowStartedMs = startedMs
+        count = row.count
+      }
+    }
+
+    const next = count + 1
+    if (next > RATE_MAX_ATTEMPTS) {
+      const retryAfter = Math.max(1, Math.ceil((windowStartedMs + RATE_WINDOW_MS - nowMs) / 1000))
+      throw new HttpError(
+        429,
+        'rate-limited',
+        `Demasiados intentos. Espera ${retryAfter} segundos antes de volver a escanear.`,
+      )
+    }
+
+    const windowStartedAt = new Date(windowStartedMs)
+    await transaction.qrRateLimit.upsert({
+      where: { uid },
+      create: { uid, windowStartedAt, count: next },
+      update: { windowStartedAt, count: next },
+    })
+  })
+}
+
+async function scanQrAttendanceSql(
+  actor: ServerActor,
+  input: {
+    sessionId: string
+    slot: number
+    serverNow: Date
+    presentMinutes: number
+    lateMinutes: number
+    locationInput: QrLocationInput | null
+  },
+): Promise<QrScanResponse> {
+  const { sessionId, slot, serverNow, presentMinutes, lateMinutes, locationInput } = input
+  const [postgresAccount, postgresStudent] = await Promise.all([
+    readAccountRecord(actor.uid),
+    readStudentProfile(actor.uid),
+  ])
+
+  return runSerializableTransaction(async (transaction) => {
+    const sessionRow = await transaction.classSession.findUnique({ where: { id: sessionId } })
+    if (!sessionRow) {
+      throw new HttpError(404, 'not-found', 'La sesión no existe.')
+    }
+    const session = fromSqlClassSession(sessionRow)
+    if (!session) {
+      throw new HttpError(404, 'not-found', 'La sesión no es válida.')
+    }
+
+    const courseRow = await transaction.course.findUnique({ where: { id: session.courseId } })
+    if (!courseRow) {
+      throw new HttpError(404, 'not-found', 'El curso de la sesión no existe.')
+    }
+    const course = fromSqlCourse(courseRow)
+    if (!course) {
+      throw new HttpError(404, 'not-found', 'El curso de la sesión no existe.')
+    }
+    if (session.teacherUid !== course.teacherUid) {
+      throw new HttpError(409, 'conflict', 'La sesión no coincide con el curso.')
+    }
+    if (session.status !== 'activa') {
+      throw new HttpError(409, 'session-closed', 'La sesión ya está cerrada.')
+    }
+    if (course.status !== 'activo') {
+      throw new HttpError(409, 'course-closed', 'El curso está cerrado.')
+    }
+
+    await assertScheduleOccurrence(null, {
+      session,
+      course,
+      now: serverNow,
+      presentMinutes,
+      lateMinutes,
+    })
+
+    const userActive = postgresAccount?.status === 'activo'
+    const studentActive = postgresStudent?.status === 'activo'
+    if (!userActive || !studentActive) {
       throw new HttpError(
         403,
         'account-suspended',
@@ -345,13 +675,14 @@ export async function scanQrAttendance(
       )
     }
 
-    const enrollmentSnap = await transaction.get(
-      db.collection(COLLECTIONS.enrollments).doc(enrollmentDocId(session.courseId, actor.uid)),
-    )
-    if (!enrollmentSnap.exists) {
+    const enrollmentRow = await transaction.enrollment.findUnique({
+      where: { id: enrollmentDocId(session.courseId, actor.uid) },
+      include: { activePeriods: { orderBy: { id: 'asc' } } },
+    })
+    if (!enrollmentRow) {
       throw new HttpError(403, 'not-enrolled', 'No estás matriculado en este curso.')
     }
-    const enrollment = mapEnrollment(enrollmentSnap.id, enrollmentSnap.data())
+    const enrollment = fromSqlEnrollment(enrollmentRow)
     if (
       !enrollment ||
       enrollment.courseId !== session.courseId ||
@@ -368,17 +699,15 @@ export async function scanQrAttendance(
     }
 
     const attendanceId = attendanceDocId(session.id, actor.uid)
-    const attendanceRef = db.collection(COLLECTIONS.attendance).doc(attendanceId)
-    const attendanceSnap = await transaction.get(attendanceRef)
-
-    const rawSession = sessionSnap.data() ?? {}
-    const rawCourse = courseSnap.data() ?? {}
+    const existingRow = await transaction.attendance.findUnique({
+      where: { id: attendanceId },
+    })
     const locationConfig =
-      readQrLocationConfig(rawSession.location) ?? readQrLocationConfig(rawCourse.location)
+      readQrLocationConfig(sessionRow.location) ?? readQrLocationConfig(courseRow.location)
     const location = classifyQrLocation(locationConfig, locationInput)
 
-    if (attendanceSnap.exists) {
-      const existing = mapAttendance(attendanceSnap.id, attendanceSnap.data())
+    if (existingRow) {
+      const existing = fromSqlAttendance(existingRow)
       if (!existing) {
         throw new HttpError(409, 'conflict', 'La asistencia existente no es válida.')
       }
@@ -416,22 +745,23 @@ export async function scanQrAttendance(
 
     assertQrLocationAllowed(locationConfig, location.status)
 
-    transaction.set(attendanceRef, {
-      sessionId: session.id,
-      courseId: session.courseId,
-      studentId: actor.uid,
-      teacherUid: course.teacherUid,
-      status: classification,
-      origin: 'qr',
-      markedAt: Timestamp.fromDate(serverNow),
-      validatedBy: course.teacherUid,
-      createdAt: FieldValue.serverTimestamp(),
-      qrVersion: QR_TOKEN_VERSION,
-      tokenSlot: slot,
-      locationStatus: location.status,
-      ...(location.accuracyMeters !== null
-        ? { locationAccuracyMeters: location.accuracyMeters }
-        : {}),
+    await transaction.attendance.create({
+      data: {
+        id: attendanceId,
+        sessionId: session.id,
+        courseId: session.courseId,
+        studentId: actor.uid,
+        teacherUid: course.teacherUid,
+        status: classification,
+        origin: 'qr',
+        markedAt: serverNow,
+        validatedBy: course.teacherUid,
+        createdAt: serverNow,
+        qrVersion: QR_TOKEN_VERSION,
+        tokenSlot: slot,
+        locationStatus: location.status,
+        locationAccuracyMeters: location.accuracyMeters,
+      },
     })
 
     return {

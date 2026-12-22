@@ -1,8 +1,7 @@
 import 'server-only'
-import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { readAttendanceSettingsDocument } from '@/backend/lib/session-store'
 import { mapAttendanceSettings } from '@/backend/modules/academic/services/mappers'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
-import { ATTENDANCE_SETTINGS_DOC, SETTINGS_COLLECTION } from '@/shared/models/collections'
 
 export type AttendanceWindowSettings = {
   presentMinutes: number
@@ -12,11 +11,8 @@ export type AttendanceWindowSettings = {
 
 /** Lee la configuración de asistencia con respaldo en los valores canónicos. */
 export async function readAttendanceWindowSettings(): Promise<AttendanceWindowSettings> {
-  const snapshot = await getAdminFirestore()
-    .collection(SETTINGS_COLLECTION)
-    .doc(ATTENDANCE_SETTINGS_DOC)
-    .get()
-  const settings = snapshot.exists ? mapAttendanceSettings(snapshot.data()) : null
+  const snapshot = await readAttendanceSettingsDocument()
+  const settings = snapshot.exists ? mapAttendanceSettings(snapshot.data) : null
   return {
     presentMinutes: settings?.presentMinutes ?? ATTENDANCE_DEFAULTS.presentMinutes,
     lateMinutes: settings?.lateMinutes ?? ATTENDANCE_DEFAULTS.lateMinutes,

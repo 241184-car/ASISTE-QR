@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { requireActiveAccount } from '@/backend/lib/identity-store'
 import {
   HttpError,
   requireRoles,
@@ -11,7 +11,6 @@ import {
   createScheduleException,
   createScheduleVersion,
 } from '@/backend/modules/academic/services/schedule-commands'
-import { COLLECTIONS } from '@/shared/models/collections'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -91,14 +90,10 @@ async function verifyActor(
   requireVerifiedEmail(actor)
   requireRoles(actor, allowedRoles)
 
-  const account = await getAdminFirestore().collection(COLLECTIONS.users).doc(actor.uid).get()
-  if (account.get('status') !== 'activo' || account.get('role') !== actor.role) {
-    throw new HttpError(
-      403,
-      'inactive-account',
-      'La cuenta debe estar activa y tener el rol vigente.',
-    )
-  }
+  await requireActiveAccount(actor.uid, {
+    role: actor.role,
+    message: 'La cuenta debe estar activa y tener el rol vigente.',
+  })
   return actor
 }
 

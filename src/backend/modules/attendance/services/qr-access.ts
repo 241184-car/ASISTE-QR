@@ -1,13 +1,11 @@
 import 'server-only'
-import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { requireActiveAccount } from '@/backend/lib/identity-store'
 import {
-  HttpError,
   requireRoles,
   requireVerifiedEmail,
   verifyRequestActor,
   type ServerActor,
 } from '@/backend/lib/firebase/server-auth'
-import { COLLECTIONS } from '@/shared/models/collections'
 import type { AppRole } from '@/shared/types/roles'
 
 const QR_STAFF: readonly AppRole[] = ['administrador', 'docente', 'monitor']
@@ -24,13 +22,10 @@ export async function verifyQrStaff(request: Request): Promise<ServerActor> {
   const role = requireRoles(actor, QR_STAFF)
   if (role !== 'monitor') requireVerifiedEmail(actor)
 
-  const account = await getAdminFirestore().collection(COLLECTIONS.users).doc(actor.uid).get()
-  if (account.get('status') !== 'activo' || account.get('role') !== actor.role) {
-    throw new HttpError(
-      403,
-      'inactive-account',
+  await requireActiveAccount(actor.uid, {
+    role: actor.role,
+    message:
       'La cuenta debe estar activa y conservar su rol vigente para emitir o monitorear el código QR.',
-    )
-  }
+  })
   return actor
 }

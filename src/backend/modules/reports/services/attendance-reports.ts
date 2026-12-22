@@ -1,14 +1,24 @@
 import 'server-only'
 import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
+import {
+  readCourse as readStoredCourse,
+  readCoursesByIds,
+  readEnrollmentsByCourses,
+} from '@/backend/lib/academic-store'
+import {
+  readAttendanceSettingsDocument,
+  readAttendanceWithRawBySessionIds,
+  readSessionRecordsInRange,
+} from '@/backend/lib/session-store'
 import { HttpError, requireRoles, type ServerActor } from '@/backend/lib/firebase/server-auth'
+import { readStudentProfiles, readTeacherProfiles } from '@/backend/lib/identity-store'
 import {
   mapAttendance,
   mapAttendanceSettings,
   mapClassSession,
   mapCourse,
   mapEnrollment,
-  mapStudent,
-  mapTeacher,
 } from '@/backend/modules/academic/services/mappers'
 import type {
   AttendanceRecord,
@@ -260,50 +270,89 @@ export async function readAttendanceReport(
   if (Number.isNaN(now.getTime())) invalid('La hora de consulta no es válida.')
 
   const db = getAdminFirestore()
+  const useSql = isPostgresBackendEnabled()
   if (filters.courseId) {
-    const courseSnapshot = await db.collection(COLLECTIONS.courses).doc(filters.courseId).get()
-    if (!courseSnapshot.exists) throw new HttpError(404, 'not-found', 'El curso no existe.')
-    const course = readCourse(courseSnapshot.id, courseSnapshot.data())
-    if (actor.role === 'docente' && course.teacherUid !== actor.uid) {
-      throw new HttpError(403, 'forbidden', 'El curso no pertenece a tus asignaciones.')
+    if (useSql) {
+      const course = await readStoredCourse(filters.courseId)
+      if (!course) throw new HttpError(404, 'not-found', 'El curso no existe.')
+      if (actor.role === 'docente' && course.teacherUid !== actor.uid) {
+        throw new HttpError(403, 'forbidden', 'El curso no pertenece a tus asignaciones.')
+      }
+    } else {
+      const courseSnapshot = await db.collection(COLLECTIONS.courses).doc(filters.courseId).get()
+      if (!courseSnapshot.exists) throw new HttpError(404, 'not-found', 'El curso no existe.')
+      const course = readCourse(courseSnapshot.id, courseSnapshot.data())
+      if (actor.role === 'docente' && course.teacherUid !== actor.uid) {
+        throw new HttpError(403, 'forbidden', 'El curso no pertenece a tus asignaciones.')
+      }
     }
   }
 
-  let query = db
-    .collection(COLLECTIONS.sessions)
-    .where('dateKey', '>=', filters.fromDate)
-    .where('dateKey', '<=', filters.toDate)
-    .orderBy('dateKey', 'desc')
-  if (filters.courseId) {
-    query = query.where('courseId', '==', filters.courseId)
-  } else if (actor.role === 'docente') {
-    query = query.where('teacherUid', '==', actor.uid)
-  }
-  const sessionSnapshot = await query.limit(MAX_REPORT_SESSIONS + 1).get()
-  if (sessionSnapshot.size > MAX_REPORT_SESSIONS) {
-    throw new HttpError(
-      413,
-      'report-too-large',
-      'El reporte supera 500 sesiones. Reduce el rango o filtra por curso.',
+  let sessions: ClassSession[]
+  let sessionDataById: Map<string, Record<string, unknown>>
+  if (useSql) {
+    const records = await readSessionRecordsInRange(
+      {
+        fromDate: filters.fromDate,
+        toDate: filters.toDate,
+        courseId: filters.courseId,
+        teacherUid: !filters.courseId && actor.role === 'docente' ? actor.uid : null,
+      },
+      MAX_REPORT_SESSIONS + 1,
+    )
+    if (records.length > MAX_REPORT_SESSIONS) {
+      throw new HttpError(
+        413,
+        'report-too-large',
+        'El reporte supera 500 sesiones. Reduce el rango o filtra por curso.',
+      )
+    }
+    sessions = records.map((record) => readSession(record.session.id, record.raw))
+    sessionDataById = new Map(records.map((record) => [record.session.id, record.raw]))
+  } else {
+    let query = db
+      .collection(COLLECTIONS.sessions)
+      .where('dateKey', '>=', filters.fromDate)
+      .where('dateKey', '<=', filters.toDate)
+      .orderBy('dateKey', 'desc')
+    if (filters.courseId) {
+      query = query.where('courseId', '==', filters.courseId)
+    } else if (actor.role === 'docente') {
+      query = query.where('teacherUid', '==', actor.uid)
+    }
+    const sessionSnapshot = await query.limit(MAX_REPORT_SESSIONS + 1).get()
+    if (sessionSnapshot.size > MAX_REPORT_SESSIONS) {
+      throw new HttpError(
+        413,
+        'report-too-large',
+        'El reporte supera 500 sesiones. Reduce el rango o filtra por curso.',
+      )
+    }
+    sessions = sessionSnapshot.docs.map((document) => readSession(document.id, document.data()))
+    sessionDataById = new Map(
+      sessionSnapshot.docs.map((document) => [document.id, document.data()]),
     )
   }
-
-  let sessions = sessionSnapshot.docs.map((document) => readSession(document.id, document.data()))
-  const sessionDataById = new Map(
-    sessionSnapshot.docs.map((document) => [document.id, document.data()]),
-  )
   const courseIds = [...new Set(sessions.map((session) => session.courseId))]
-  const courseDocuments: Array<[string, Course]> = []
-  for (const group of chunks(courseIds, 100)) {
-    const docs = await db.getAll(
-      ...group.map((courseId) => db.collection(COLLECTIONS.courses).doc(courseId)),
-    )
-    for (const document of docs) {
-      if (!document.exists) conflict('Una sesión hace referencia a un curso inexistente.')
-      courseDocuments.push([document.id, readCourse(document.id, document.data())])
+  const courses = new Map<string, Course>()
+  if (useSql) {
+    const stored = await readCoursesByIds(courseIds)
+    for (const courseId of courseIds) {
+      const course = stored.get(courseId)
+      if (!course) conflict('Una sesión hace referencia a un curso inexistente.')
+      courses.set(courseId, course)
+    }
+  } else {
+    for (const group of chunks(courseIds, 100)) {
+      const docs = await db.getAll(
+        ...group.map((courseId) => db.collection(COLLECTIONS.courses).doc(courseId)),
+      )
+      for (const document of docs) {
+        if (!document.exists) conflict('Una sesión hace referencia a un curso inexistente.')
+        courses.set(document.id, readCourse(document.id, document.data()))
+      }
     }
   }
-  const courses = new Map(courseDocuments)
 
   sessions = sessions.filter((session) => {
     const course = courses.get(session.courseId)
@@ -314,47 +363,58 @@ export async function readAttendanceReport(
 
   const filteredCourseIds = [...new Set(sessions.map((session) => session.courseId))]
   const enrollmentDocuments: Array<[string, Enrollment]> = []
-  let enrollmentCount = 0
-  for (const group of chunks(filteredCourseIds, 30)) {
-    const remaining = MAX_REPORT_ENROLLMENTS + 1 - enrollmentCount
-    if (remaining <= 0) break
-    const snapshot = await db
-      .collection(COLLECTIONS.enrollments)
-      .where('courseId', 'in', group)
-      .limit(remaining)
-      .get()
-    enrollmentCount += snapshot.size
-    if (enrollmentCount > MAX_REPORT_ENROLLMENTS) {
-      throw new HttpError(
-        413,
-        'report-too-large',
-        'El reporte supera el límite seguro de matrículas. Filtra por curso o reduce el rango.',
-      )
+  if (useSql) {
+    if (filteredCourseIds.length > 0) {
+      const stored = await readEnrollmentsByCourses(filteredCourseIds, MAX_REPORT_ENROLLMENTS + 1)
+      if (stored.length > MAX_REPORT_ENROLLMENTS) {
+        throw new HttpError(
+          413,
+          'report-too-large',
+          'El reporte supera el límite seguro de matrículas. Filtra por curso o reduce el rango.',
+        )
+      }
+      for (const enrollment of stored) {
+        if (enrollment.id !== enrollmentDocId(enrollment.courseId, enrollment.studentId)) {
+          conflict('Una matrícula del periodo tiene datos inválidos.')
+        }
+        enrollmentDocuments.push([enrollment.id, enrollment])
+      }
     }
-    for (const document of snapshot.docs) {
-      const courseId = String(document.get('courseId') ?? '')
-      enrollmentDocuments.push([
-        document.id,
-        readEnrollment(document.id, document.data(), courseId),
-      ])
+  } else {
+    let enrollmentCount = 0
+    for (const group of chunks(filteredCourseIds, 30)) {
+      const remaining = MAX_REPORT_ENROLLMENTS + 1 - enrollmentCount
+      if (remaining <= 0) break
+      const snapshot = await db
+        .collection(COLLECTIONS.enrollments)
+        .where('courseId', 'in', group)
+        .limit(remaining)
+        .get()
+      enrollmentCount += snapshot.size
+      if (enrollmentCount > MAX_REPORT_ENROLLMENTS) {
+        throw new HttpError(
+          413,
+          'report-too-large',
+          'El reporte supera el límite seguro de matrículas. Filtra por curso o reduce el rango.',
+        )
+      }
+      for (const document of snapshot.docs) {
+        const courseId = String(document.get('courseId') ?? '')
+        enrollmentDocuments.push([
+          document.id,
+          readEnrollment(document.id, document.data(), courseId),
+        ])
+      }
     }
   }
 
   const attendanceDocuments: Array<[string, AttendanceRecord]> = []
-  let attendanceCount = 0
-  for (const group of chunks(
-    sessions.map((session) => session.id),
-    30,
-  )) {
-    const remaining = MAX_REPORT_RECORDS + 1 - attendanceCount
-    if (remaining <= 0) break
-    const snapshot = await db
-      .collection(COLLECTIONS.attendance)
-      .where('sessionId', 'in', group)
-      .limit(remaining)
-      .get()
-    attendanceCount += snapshot.size
-    if (attendanceCount > MAX_REPORT_RECORDS) {
+  if (useSql) {
+    const stored = await readAttendanceWithRawBySessionIds(
+      sessions.map((session) => session.id),
+      MAX_REPORT_RECORDS + 1,
+    )
+    if (stored.length > MAX_REPORT_RECORDS) {
       throw new HttpError(
         413,
         'report-too-large',
@@ -362,11 +422,44 @@ export async function readAttendanceReport(
       )
     }
     const sessionById = new Map(sessions.map((session) => [session.id, session]))
-    for (const document of snapshot.docs) {
-      const sessionId = String(document.get('sessionId') ?? '')
-      const session = sessionById.get(sessionId)
+    for (const entry of stored) {
+      const sessionId =
+        typeof entry.raw.sessionId === 'string' ? entry.raw.sessionId : entry.record?.sessionId
+      const session = sessionId ? sessionById.get(sessionId) : undefined
       if (!session) conflict('Una asistencia hace referencia a una sesión ajena al reporte.')
-      attendanceDocuments.push([document.id, readAttendance(document.id, document.data(), session)])
+      attendanceDocuments.push([entry.id, readAttendance(entry.id, entry.raw, session)])
+    }
+  } else {
+    let attendanceCount = 0
+    for (const group of chunks(
+      sessions.map((session) => session.id),
+      30,
+    )) {
+      const remaining = MAX_REPORT_RECORDS + 1 - attendanceCount
+      if (remaining <= 0) break
+      const snapshot = await db
+        .collection(COLLECTIONS.attendance)
+        .where('sessionId', 'in', group)
+        .limit(remaining)
+        .get()
+      attendanceCount += snapshot.size
+      if (attendanceCount > MAX_REPORT_RECORDS) {
+        throw new HttpError(
+          413,
+          'report-too-large',
+          'El reporte supera el límite seguro de asistencias. Filtra por curso o reduce el rango.',
+        )
+      }
+      const sessionById = new Map(sessions.map((session) => [session.id, session]))
+      for (const document of snapshot.docs) {
+        const sessionId = String(document.get('sessionId') ?? '')
+        const session = sessionById.get(sessionId)
+        if (!session) conflict('Una asistencia hace referencia a una sesión ajena al reporte.')
+        attendanceDocuments.push([
+          document.id,
+          readAttendance(document.id, document.data(), session),
+        ])
+      }
     }
   }
 
@@ -400,36 +493,19 @@ export async function readAttendanceReport(
   }
 
   const studentProfiles = new Map<string, StudentProfile | null>()
-  for (const group of chunks([...profileIds], 100)) {
-    const snapshots = await db.getAll(
-      ...group.map((studentId) => db.collection(COLLECTIONS.students).doc(studentId)),
-    )
-    for (const document of snapshots) {
-      studentProfiles.set(
-        document.id,
-        document.exists ? mapStudent(document.id, document.data()) : null,
-      )
-    }
+  for (const studentId of profileIds) studentProfiles.set(studentId, null)
+  for (const [studentId, profile] of await readStudentProfiles([...profileIds])) {
+    studentProfiles.set(studentId, profile)
   }
   const teacherIds = [...new Set(sessions.map((session) => session.teacherUid))]
   const teacherProfiles = new Map<string, TeacherProfile | null>()
-  for (const group of chunks(teacherIds, 100)) {
-    const snapshots = await db.getAll(
-      ...group.map((teacherUid) => db.collection(COLLECTIONS.teachers).doc(teacherUid)),
-    )
-    for (const document of snapshots) {
-      teacherProfiles.set(
-        document.id,
-        document.exists ? mapTeacher(document.id, document.data()) : null,
-      )
-    }
+  for (const teacherUid of teacherIds) teacherProfiles.set(teacherUid, null)
+  for (const [teacherUid, profile] of await readTeacherProfiles(teacherIds)) {
+    teacherProfiles.set(teacherUid, profile)
   }
 
-  const settingsSnapshot = await db
-    .collection(SETTINGS_COLLECTION)
-    .doc(ATTENDANCE_SETTINGS_DOC)
-    .get()
-  const settings = readAttendanceSettings(settingsSnapshot.data(), settingsSnapshot.exists)
+  const settingsSnapshot = await readAttendanceSettingsDocument()
+  const settings = readAttendanceSettings(settingsSnapshot.data, settingsSnapshot.exists)
 
   let rosterRows = 0
   const reportSessions: AttendanceReportSession[] = sessions.map((session) => {

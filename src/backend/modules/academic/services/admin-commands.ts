@@ -1,7 +1,27 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore'
+import { getPrisma } from '@/backend/lib/db'
 import { getAdminAuth, getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
+import { readCourse, readEnrollmentRecord } from '@/backend/lib/academic-store'
+import { readSchedule } from '@/backend/lib/schedule-store'
+import { readStudentProfile, readTeacherProfile } from '@/backend/lib/identity-store'
 import { HttpError, requireRoles, type ServerActor } from '@/backend/lib/firebase/server-auth'
+import {
+  assignUserRoleSql,
+  setTeacherAccountStatusSql,
+} from '@/backend/modules/identity/services/accounts-sql'
+import {
+  createCourseSql,
+  enrollStudentSql,
+  regenerateEnrollmentCodeSql,
+} from '@/backend/modules/academic/services/catalog-sql'
+import {
+  closeSessionSql,
+  markAttendanceSql,
+  openSessionSql,
+} from '@/backend/modules/academic/services/session-sql'
 import { mapEnrollment } from '@/backend/modules/academic/services/mappers'
 import {
   generateEnrollmentCode,
@@ -87,6 +107,14 @@ export async function assignUserRole(
   }
 
   const uid = assertIdPart(input.uid, 'uid')
+  if (isPostgresBackendEnabled()) {
+    const result = await assignUserRoleSql(actor, { uid, role: input.role, status: input.status })
+    const auth = getAdminAuth()
+    await auth.setCustomUserClaims(uid, { role: input.role })
+    await auth.revokeRefreshTokens(uid)
+    return result
+  }
+
   const db = getAdminFirestore()
   const userRef = db.collection(COLLECTIONS.users).doc(uid)
 
@@ -124,33 +152,39 @@ async function setTeacherAccountStatus(
   const userRef = db.collection(COLLECTIONS.users).doc(uid)
   const teacherRef = db.collection(COLLECTIONS.teachers).doc(uid)
 
-  const { changed } = await db.runTransaction(async (transaction) => {
-    const [user, teacher] = await transaction.getAll(userRef, teacherRef)
-    if (!user.exists) notFound('El usuario no existe.')
-    if (user.get('role') !== 'docente') {
-      throw new HttpError(
-        409,
-        'account-role-mismatch',
-        'La cuenta no tiene rol docente; no se puede aprobar ni desactivar como docente.',
-      )
-    }
-    let updated = false
-    if (user.get('status') !== nextStatus) {
-      transaction.update(userRef, {
-        status: nextStatus,
-        updatedAt: FieldValue.serverTimestamp(),
-      })
-      updated = true
-    }
-    if (teacher.exists && teacher.get('status') !== nextStatus) {
-      transaction.update(teacherRef, {
-        status: nextStatus,
-        updatedAt: FieldValue.serverTimestamp(),
-      })
-      updated = true
-    }
-    return { changed: updated }
-  })
+  let changed: boolean
+  if (isPostgresBackendEnabled()) {
+    changed = (await setTeacherAccountStatusSql(actor, uid, nextStatus)).changed
+  } else {
+    const result = await db.runTransaction(async (transaction) => {
+      const [user, teacher] = await transaction.getAll(userRef, teacherRef)
+      if (!user.exists) notFound('El usuario no existe.')
+      if (user.get('role') !== 'docente') {
+        throw new HttpError(
+          409,
+          'account-role-mismatch',
+          'La cuenta no tiene rol docente; no se puede aprobar ni desactivar como docente.',
+        )
+      }
+      let updated = false
+      if (user.get('status') !== nextStatus) {
+        transaction.update(userRef, {
+          status: nextStatus,
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+        updated = true
+      }
+      if (teacher.exists && teacher.get('status') !== nextStatus) {
+        transaction.update(teacherRef, {
+          status: nextStatus,
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+        updated = true
+      }
+      return { changed: updated }
+    })
+    changed = result.changed
+  }
 
   const auth = getAdminAuth()
   if (nextStatus === 'activo') {
@@ -201,6 +235,7 @@ export async function createCourse(
   },
 ): Promise<{ id: string; enrollmentCode: string }> {
   requireRoles(actor, ADMIN_ONLY)
+  if (isPostgresBackendEnabled()) return createCourseSql(actor, input)
 
   const db = getAdminFirestore()
   const code = assertText(input.code, 'El código', 40)
@@ -215,9 +250,9 @@ export async function createCourse(
     badRequest('El código de matrícula debe tener entre 6 y 8 caracteres alfanuméricos.')
   }
 
-  const teacher = await db.collection(COLLECTIONS.teachers).doc(teacherUid).get()
-  if (!teacher.exists) notFound('El docente no existe.')
-  if (teacher.get('status') !== 'activo') conflict('El docente debe estar activo.')
+  const teacher = await readTeacherProfile(teacherUid)
+  if (!teacher) notFound('El docente no existe.')
+  if (teacher.status !== 'activo') conflict('El docente debe estar activo.')
 
   const collection = db.collection(COLLECTIONS.courses)
   const ref = input.courseId
@@ -314,6 +349,7 @@ export async function regenerateEnrollmentCode(
   input: { courseId: string },
 ): Promise<{ courseId: string; enrollmentCode: string }> {
   requireRoles(actor, ADMIN_ONLY)
+  if (isPostgresBackendEnabled()) return regenerateEnrollmentCodeSql(actor, input)
 
   const db = getAdminFirestore()
   const courseId = assertIdPart(input.courseId, 'courseId')
@@ -394,9 +430,20 @@ export async function applyEnrollment(
     notFound('El curso no tiene docente asignado.')
   }
 
-  const studentSnapshot = await transaction.get(db.collection(COLLECTIONS.students).doc(studentId))
-  if (!studentSnapshot.exists) notFound('El estudiante no existe.')
-  if (studentSnapshot.get('status') !== 'activo') conflict('El estudiante debe estar activo.')
+  let studentStatus: string | null
+  if (isPostgresBackendEnabled()) {
+    const student = await readStudentProfile(studentId)
+    if (!student) notFound('El estudiante no existe.')
+    studentStatus = student.status
+  } else {
+    const studentSnapshot = await transaction.get(
+      db.collection(COLLECTIONS.students).doc(studentId),
+    )
+    if (!studentSnapshot.exists) notFound('El estudiante no existe.')
+    const storedStatus = studentSnapshot.get('status')
+    studentStatus = typeof storedStatus === 'string' ? storedStatus : null
+  }
+  if (studentStatus !== 'activo') conflict('El estudiante debe estar activo.')
 
   const enrollmentRef = db.collection(COLLECTIONS.enrollments).doc(id)
   const enrollmentSnapshot = await transaction.get(enrollmentRef)
@@ -442,6 +489,7 @@ export async function enrollStudent(
   input: { courseId: string; studentId: string },
 ): Promise<EnrollmentOutcome> {
   requireRoles(actor, ADMIN_ONLY)
+  if (isPostgresBackendEnabled()) return enrollStudentSql(actor, input)
 
   const courseId = assertIdPart(input.courseId, 'courseId')
   const studentId = assertIdPart(input.studentId, 'studentId')
@@ -468,23 +516,46 @@ export async function openSession(
     badRequest('El cierre debe ser posterior al inicio.')
   }
 
+  const useSql = isPostgresBackendEnabled()
+  if (useSql) {
+    return openSessionSql(actor, {
+      id,
+      scheduleId,
+      dateKey: input.dateKey,
+      startsAt,
+      closesAt,
+    })
+  }
   const db = getAdminFirestore()
 
   return db.runTransaction(async (transaction) => {
-    const scheduleSnapshot = await transaction.get(
-      db.collection(COLLECTIONS.schedules).doc(scheduleId),
-    )
-    if (!scheduleSnapshot.exists) notFound('El horario no existe.')
+    let courseId: string
+    if (useSql) {
+      const schedule = await readSchedule(scheduleId)
+      if (!schedule) notFound('El horario no existe.')
+      courseId = schedule.courseId
+    } else {
+      const scheduleSnapshot = await transaction.get(
+        db.collection(COLLECTIONS.schedules).doc(scheduleId),
+      )
+      if (!scheduleSnapshot.exists) notFound('El horario no existe.')
+      courseId = courseOf(scheduleSnapshot)
+    }
+    let courseTeacherUid: unknown
+    if (useSql) {
+      const course = await readCourse(courseId)
+      if (!course) notFound('El curso del horario no existe.')
+      courseTeacherUid = course.teacherUid
+    } else {
+      const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
+      if (!courseSnapshot.exists) notFound('El curso del horario no existe.')
+      courseTeacherUid = courseSnapshot.data()?.teacherUid
+    }
 
-    const courseId = courseOf(scheduleSnapshot)
-    const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
-    if (!courseSnapshot.exists) notFound('El curso del horario no existe.')
-
-    const course = courseSnapshot.data() ?? {}
-    if (actor.role === 'docente' && course.teacherUid !== actor.uid) {
+    if (actor.role === 'docente' && courseTeacherUid !== actor.uid) {
       throw new HttpError(403, 'forbidden', 'No eres el docente responsable de este curso.')
     }
-    if (typeof course.teacherUid !== 'string' || !course.teacherUid) {
+    if (typeof courseTeacherUid !== 'string' || !courseTeacherUid) {
       notFound('El curso no tiene docente asignado.')
     }
 
@@ -498,7 +569,7 @@ export async function openSession(
     transaction.set(sessionRef, {
       courseId,
       scheduleId,
-      teacherUid: course.teacherUid,
+      teacherUid: courseTeacherUid,
       dateKey: input.dateKey,
       startsAt,
       closesAt,
@@ -521,6 +592,7 @@ export async function closeSession(
   requireRoles(actor, STAFF)
 
   const id = assertIdPart(sessionId, 'sessionId')
+  if (isPostgresBackendEnabled()) return closeSessionSql(actor, id)
   const db = getAdminFirestore()
 
   return db.runTransaction(async (transaction) => {
@@ -531,10 +603,18 @@ export async function closeSession(
     const courseId = sessionSnapshot.data()?.courseId
     if (typeof courseId !== 'string') notFound('La sesión no tiene curso asociado.')
 
-    const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
-    if (!courseSnapshot.exists) notFound('El curso no existe.')
+    let courseTeacherUid: unknown
+    if (isPostgresBackendEnabled()) {
+      const course = await readCourse(courseId)
+      if (!course) notFound('El curso no existe.')
+      courseTeacherUid = course.teacherUid
+    } else {
+      const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
+      if (!courseSnapshot.exists) notFound('El curso no existe.')
+      courseTeacherUid = courseSnapshot.data()?.teacherUid
+    }
 
-    if (actor.role === 'docente' && courseSnapshot.data()?.teacherUid !== actor.uid) {
+    if (actor.role === 'docente' && courseTeacherUid !== actor.uid) {
       throw new HttpError(403, 'forbidden', 'No eres el docente responsable de este curso.')
     }
 
@@ -574,6 +654,16 @@ export async function markAttendance(
   const sessionId = assertIdPart(input.sessionId, 'sessionId')
   const studentId = assertIdPart(input.studentId, 'studentId')
   const id = attendanceDocId(sessionId, studentId)
+  const useSql = isPostgresBackendEnabled()
+  if (useSql) {
+    return markAttendanceSql(actor, {
+      sessionId,
+      studentId,
+      id,
+      status: input.status,
+      origin: input.origin,
+    })
+  }
   const db = getAdminFirestore()
 
   return db.runTransaction(async (transaction) => {
@@ -587,21 +677,33 @@ export async function markAttendance(
     if (typeof courseId !== 'string') notFound('La sesión no tiene curso asociado.')
     if (session.status === 'cerrada') conflict('La sesión ya está cerrada.')
 
-    const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
-    if (!courseSnapshot.exists) notFound('El curso no existe.')
-
-    const course = courseSnapshot.data() ?? {}
-    if (actor.role === 'docente' && course.teacherUid !== actor.uid) {
+    let courseTeacherUid: unknown
+    let enrollmentActive: boolean
+    if (useSql) {
+      const course = await readCourse(courseId)
+      if (!course) notFound('El curso no existe.')
+      courseTeacherUid = course.teacherUid
+      const record = await readEnrollmentRecord(courseId, studentId)
+      enrollmentActive = record.enrollment?.status === 'activo'
+    } else {
+      const courseSnapshot = await transaction.get(db.collection(COLLECTIONS.courses).doc(courseId))
+      if (!courseSnapshot.exists) notFound('El curso no existe.')
+      const course = courseSnapshot.data() ?? {}
+      courseTeacherUid = course.teacherUid
+      const enrollmentSnapshot = await transaction.get(
+        db.collection(COLLECTIONS.enrollments).doc(enrollmentDocId(courseId, studentId)),
+      )
+      enrollmentActive = Boolean(
+        enrollmentSnapshot.exists && enrollmentSnapshot.data()?.status === 'activo',
+      )
+    }
+    if (actor.role === 'docente' && courseTeacherUid !== actor.uid) {
       throw new HttpError(403, 'forbidden', 'No eres el docente responsable de este curso.')
     }
-    if (typeof course.teacherUid !== 'string' || !course.teacherUid) {
+    if (typeof courseTeacherUid !== 'string' || !courseTeacherUid) {
       notFound('El curso no tiene docente asignado.')
     }
-
-    const enrollmentSnapshot = await transaction.get(
-      db.collection(COLLECTIONS.enrollments).doc(enrollmentDocId(courseId, studentId)),
-    )
-    if (!enrollmentSnapshot.exists || enrollmentSnapshot.data()?.status !== 'activo') {
+    if (!enrollmentActive) {
       conflict('El estudiante no está matriculado en este curso.')
     }
 
@@ -615,7 +717,7 @@ export async function markAttendance(
       sessionId,
       courseId,
       studentId,
-      teacherUid: course.teacherUid,
+      teacherUid: courseTeacherUid,
       status: input.status,
       origin: input.origin,
       markedAt: FieldValue.serverTimestamp(),
@@ -644,12 +746,17 @@ export async function createNotification(
   const body = assertText(input.body, 'El mensaje', 2000)
   const type = input.type ?? 'sistema'
   if (!isNotificationType(type)) badRequest('El tipo de notificación no es válido.')
+  const notificationId = input.notificationId
+    ? assertIdPart(input.notificationId, 'notificationId')
+    : undefined
+
+  if (isPostgresBackendEnabled()) {
+    return createNotificationSql({ userUid, title, body, type, notificationId })
+  }
 
   const db = getAdminFirestore()
   const collection = db.collection(COLLECTIONS.notifications)
-  const ref = input.notificationId
-    ? collection.doc(assertIdPart(input.notificationId, 'notificationId'))
-    : collection.doc()
+  const ref = notificationId ? collection.doc(notificationId) : collection.doc()
   try {
     await ref.create({
       userUid,
@@ -660,7 +767,7 @@ export async function createNotification(
       createdAt: FieldValue.serverTimestamp(),
     })
   } catch (error) {
-    if (!input.notificationId || (error as { code?: number }).code !== 6) throw error
+    if (!notificationId || (error as { code?: number }).code !== 6) throw error
     const existing = (await ref.get()).data()
     if (
       existing?.userUid !== userUid ||
@@ -686,6 +793,10 @@ export async function updateAttendanceSettings(
     badRequest('Las duraciones deben ser enteros entre 1 y 120.')
   }
 
+  if (isPostgresBackendEnabled()) {
+    return updateAttendanceSettingsSql(input)
+  }
+
   const db = getAdminFirestore()
   await db.collection(SETTINGS_COLLECTION).doc(ATTENDANCE_SETTINGS_DOC).set(
     {
@@ -697,6 +808,79 @@ export async function updateAttendanceSettings(
     },
     { merge: true },
   )
+}
+
+async function isUniqueNotificationError(error: unknown): Promise<boolean> {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'P2002'
+  )
+}
+
+async function createNotificationSql(input: {
+  userUid: string
+  title: string
+  body: string
+  type: NotificationType
+  notificationId?: string
+}): Promise<{ id: string }> {
+  const db = getPrisma()
+  const { userUid, title, body, type, notificationId } = input
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const id = notificationId ?? randomUUID()
+    try {
+      await db.notification.create({
+        data: {
+          id,
+          userUid,
+          title,
+          body,
+          type,
+          read: false,
+          createdAt: new Date(),
+        },
+      })
+      return { id }
+    } catch (error) {
+      if (!(await isUniqueNotificationError(error))) throw error
+      if (!notificationId) continue
+      const existing = await db.notification.findUnique({ where: { id } })
+      if (
+        !existing ||
+        existing.userUid !== userUid ||
+        existing.title !== title ||
+        existing.body !== body ||
+        existing.type !== type
+      ) {
+        conflict('El identificador del aviso ya está en uso.')
+      }
+      return { id }
+    }
+  }
+  conflict('No se pudo generar un identificador único para el aviso.')
+}
+
+async function updateAttendanceSettingsSql(input: {
+  presentMinutes: number
+  lateMinutes: number
+  qrWindowSeconds: number
+}): Promise<void> {
+  const db = getPrisma()
+  const now = new Date()
+  const data = {
+    presentMinutes: input.presentMinutes,
+    lateMinutes: input.lateMinutes,
+    qrWindowSeconds: input.qrWindowSeconds,
+    timezone: 'America/Lima',
+    updatedAt: now,
+  }
+  await db.attendanceSettings.upsert({
+    where: { id: 'attendance' },
+    create: { id: 'attendance', ...data },
+    update: data,
+  })
 }
 
 export const ADMIN_COMMAND_CONSTANTS = {

@@ -1,9 +1,9 @@
 import 'server-only'
 import type { DecodedIdToken } from 'firebase-admin/auth'
 import { isAppRole, type AppRole } from '@/shared/types/roles'
+import { readAccountRecord } from '@/backend/lib/identity-store'
 import { logServerError } from '@/backend/lib/observability'
-import { COLLECTIONS } from '@/shared/models/collections'
-import { getAdminAuth, getAdminFirestore } from './admin'
+import { getAdminAuth } from './admin'
 
 export class HttpError extends Error {
   readonly status: number
@@ -46,10 +46,9 @@ async function reconcileRoleClaim(
   let profileRole: AppRole | null = null
   let active = false
   try {
-    const snapshot = await getAdminFirestore().collection(COLLECTIONS.users).doc(uid).get()
-    const stored = snapshot.exists ? snapshot.get('role') : null
-    profileRole = isAppRole(stored) ? stored : null
-    active = snapshot.exists && snapshot.get('status') === 'activo'
+    const account = await readAccountRecord(uid)
+    profileRole = account?.role ?? null
+    active = account?.status === 'activo'
   } catch (error) {
     logServerError('server-auth', error, { uid })
   }

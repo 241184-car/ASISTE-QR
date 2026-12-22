@@ -27,3 +27,5 @@ logs/
 # Archivos persistidos por Payload cuando S3 está deshabilitado.
 /media/
 /.vercel/
+
+/src/generated/prisma

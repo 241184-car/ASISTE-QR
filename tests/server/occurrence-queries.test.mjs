@@ -170,6 +170,7 @@ await seedSchedule(ids.closed, ids.course, 1)
 await seedSchedule(ids.moved, ids.course, 1)
 await seedSchedule(ids.today, ids.course, todayWeekday, {
   validFrom: today,
+  validTo: today,
   startTime: activeTime.startTime,
   endTime: activeTime.endTime,
 })

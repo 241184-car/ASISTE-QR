@@ -45,6 +45,10 @@ const NOT_CONFIGURED =
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
+// Debe coincidir con DATA_BACKEND=postgres en el servidor: activa el registro
+// y la lectura de perfil contra las rutas SQL (/api/account/*).
+const USE_POSTGRES = process.env.NEXT_PUBLIC_DATA_BACKEND === 'postgres'
+
 export function validateStudentRegistration(input: {
   fullName: string
   email: string
@@ -59,6 +63,40 @@ export function validateStudentRegistration(input: {
 export async function loadProfile(uid: string): Promise<AppProfile | null> {
   const client = getFirebaseClient()
   if (!client) return null
+
+  if (USE_POSTGRES) {
+    try {
+      const user = client.auth.currentUser
+      if (!user || user.uid !== uid) return null
+      const response = await fetch('/api/account/me', {
+        headers: { Authorization: `Bearer ${await user.getIdToken()}` },
+        cache: 'no-store',
+      })
+      if (!response.ok) return null
+      const body = (await response.json()) as {
+        profile?: {
+          uid?: unknown
+          fullName?: unknown
+          email?: unknown
+          role?: unknown
+          status?: unknown
+          emailVerified?: unknown
+        }
+      }
+      const profile = body.profile
+      if (!profile || profile.uid !== uid || !isAppRole(profile.role)) return null
+      return {
+        uid,
+        fullName: typeof profile.fullName === 'string' ? profile.fullName : '',
+        email: typeof profile.email === 'string' ? profile.email : '',
+        role: profile.role,
+        status: typeof profile.status === 'string' ? profile.status : 'activo',
+        emailVerified: profile.emailVerified === true,
+      }
+    } catch {
+      return null
+    }
+  }
 
   try {
     const snapshot = await getDoc(doc(client.firestore, 'users', uid))
@@ -106,16 +144,18 @@ export async function registerAccount(input: RegistrationInput): Promise<Registe
 
     try {
       await updateProfile(credential.user, { displayName: fullName })
-      await setDoc(doc(client.firestore, 'users', credential.user.uid), {
-        uid: credential.user.uid,
-        fullName,
-        email,
-        role,
-        status,
-        emailVerified: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
+      if (!USE_POSTGRES) {
+        await setDoc(doc(client.firestore, 'users', credential.user.uid), {
+          uid: credential.user.uid,
+          fullName,
+          email,
+          role,
+          status,
+          emailVerified: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      }
     } catch {
       await signOut(client.auth).catch(() => undefined)
       return {
@@ -125,18 +165,34 @@ export async function registerAccount(input: RegistrationInput): Promise<Registe
       }
     }
 
-    // El perfil académico (`students/{uid}` o `teachers/{uid}`) lo crea el
-    // servidor con Admin SDK; las Security Rules no permiten escrituras de
-    // cliente en esas colecciones.
+    // En modo PostgreSQL el servidor crea `users` y el perfil académico en una
+    // sola transacción. En modo Firestore el perfil (`students/{uid}` o
+    // `teachers/{uid}`) lo crea el servidor con Admin SDK; las Security Rules
+    // no permiten escrituras de cliente en esas colecciones.
     const profileResponse = await fetch(
-      role === 'docente' ? '/api/teacher/profile' : '/api/student/profile',
+      USE_POSTGRES
+        ? '/api/account/register'
+        : role === 'docente'
+          ? '/api/teacher/profile'
+          : '/api/student/profile',
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${await credential.user.getIdToken()}`,
         },
-        body: JSON.stringify(role === 'docente' ? { code, department } : { code, program }),
+        body: JSON.stringify(
+          USE_POSTGRES
+            ? {
+                role,
+                fullName,
+                code,
+                ...(role === 'docente' ? { department } : { program }),
+              }
+            : role === 'docente'
+              ? { code, department }
+              : { code, program },
+        ),
         cache: 'no-store',
       },
     ).catch(() => null)

@@ -1,11 +1,10 @@
 import 'server-only'
-import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { readCourseWithLocation } from '@/backend/lib/academic-store'
+import { readSessionWithDetails } from '@/backend/lib/session-store'
 import { HttpError, requireRoles, type ServerActor } from '@/backend/lib/firebase/server-auth'
-import { mapClassSession, mapCourse } from '@/backend/modules/academic/services/mappers'
 import { readOccurrencesForDate } from '@/backend/modules/academic/services/occurrence-queries'
 import { advanceAutomaticallyPreparedSession } from '@/backend/modules/academic/services/session-preparation'
 import { attendanceWindow, classifyAttendance, limaDateParts } from '@/shared/attendance/rules'
-import { COLLECTIONS } from '@/shared/models/collections'
 import { assertIdPart } from '@/shared/models/ids'
 import type { ClassSession } from '@/shared/models/academic'
 import type { AppRole } from '@/shared/types/roles'
@@ -87,18 +86,15 @@ export async function issueQrToken(
   const isMonitor = role === 'monitor'
 
   const sessionId = safeId(body.sessionId, 'sesión')
-  const db = getAdminFirestore()
 
   await advanceAutomaticallyPreparedSession(actor, sessionId)
-  const sessionSnapshot = await db.collection(COLLECTIONS.sessions).doc(sessionId).get()
-  const session = sessionSnapshot.exists
-    ? mapClassSession(sessionSnapshot.id, sessionSnapshot.data())
-    : null
+  const stored = await readSessionWithDetails(sessionId)
+  const session = stored?.session ?? null
   if (!session || (!hasGlobalScope && session.teacherUid !== actor.uid)) {
     throw new HttpError(404, 'not-found', 'La sesión no existe o no pertenece a tus cursos.')
   }
-  const courseSnapshot = await db.collection(COLLECTIONS.courses).doc(session.courseId).get()
-  const course = courseSnapshot.exists ? mapCourse(courseSnapshot.id, courseSnapshot.data()) : null
+  const storedCourse = await readCourseWithLocation(session.courseId)
+  const course = storedCourse?.course ?? null
   if (!course) {
     throw new HttpError(404, 'not-found', 'El curso de la sesión no existe.')
   }
@@ -153,8 +149,8 @@ export async function issueQrToken(
     presentMinutes,
     lateMinutes,
   )
-  const rawSession = sessionSnapshot.data() ?? {}
-  const rawCourse = courseSnapshot.data() ?? {}
+  const rawSession = stored?.raw ?? {}
+  const rawCourse = storedCourse?.raw ?? {}
   const location =
     readQrLocationConfig(rawSession.location) ?? readQrLocationConfig(rawCourse.location)
 

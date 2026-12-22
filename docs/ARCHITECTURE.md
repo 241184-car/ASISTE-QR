@@ -46,8 +46,8 @@ tests/
 ```
 
 Las dependencias van en una sola dirección: `frontend/` y `backend/` pueden
-importar `shared/`, pero nunca se importan entre sí. `app/` es el único punto de
-unión: las páginas montan componentes de `frontend/` y los endpoints llaman
+importar `shared/`, pero nunca se importan entre sí. `app/` es el único punto
+de unión: las páginas montan componentes de `frontend/` y los endpoints llaman
 servicios de `backend/`.
 
 ## Aplicación actual

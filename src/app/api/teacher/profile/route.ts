@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server'
+import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
 import { HttpError, verifyRequestActor } from '@/backend/lib/firebase/server-auth'
 import { logServerError } from '@/backend/lib/observability'
 import { createOwnTeacherProfile } from '@/backend/modules/teacher/services/teacher-profile'
+import { createOwnTeacherProfileSql } from '@/backend/modules/teacher/services/teacher-profile-sql'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -17,7 +19,10 @@ export async function POST(request: Request) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
       return json({ message: 'Datos de registro inválidos.' }, 400)
     }
-    const result = await createOwnTeacherProfile(actor, input as Record<string, unknown>)
+    const createProfile = isPostgresBackendEnabled()
+      ? createOwnTeacherProfileSql
+      : createOwnTeacherProfile
+    const result = await createProfile(actor, input as Record<string, unknown>)
     return json({ ok: true, ...result }, result.created ? 201 : 200)
   } catch (error) {
     if (error instanceof HttpError) return json({ message: error.message }, error.status)

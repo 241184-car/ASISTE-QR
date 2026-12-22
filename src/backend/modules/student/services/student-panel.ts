@@ -1,5 +1,22 @@
 import 'server-only'
+import { getPrisma } from '@/backend/lib/db'
 import { getAdminAuth, getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
+import { readCoursesByIds, readStudentEnrollments } from '@/backend/lib/academic-store'
+import { readSchedulesByCourseIds } from '@/backend/lib/schedule-store'
+import {
+  readAttendanceByStudent,
+  readAttendanceSettingsDocument,
+  readNotificationsByUser,
+  readSessionsByCourseDate,
+  readSessionsByIds as readStoredSessionsByIds,
+} from '@/backend/lib/session-store'
+import {
+  readAppUser,
+  readStudentProfile,
+  readTeacherProfiles,
+  requireActiveAccount,
+} from '@/backend/lib/identity-store'
 import {
   HttpError,
   requireRoles,
@@ -7,23 +24,8 @@ import {
   verifyRequestActor,
   type ServerActor,
 } from '@/backend/lib/firebase/server-auth'
-import {
-  mapAppUser,
-  mapAttendance,
-  mapAttendanceSettings,
-  mapClassSession,
-  mapCourse,
-  mapEnrollment,
-  mapNotification,
-  mapSchedule,
-  mapStudent,
-  mapTeacher,
-} from '@/backend/modules/academic/services/mappers'
-import {
-  ATTENDANCE_SETTINGS_DOC,
-  COLLECTIONS,
-  SETTINGS_COLLECTION,
-} from '@/shared/models/collections'
+import { mapAttendanceSettings } from '@/backend/modules/academic/services/mappers'
+import { COLLECTIONS } from '@/shared/models/collections'
 import { assertIdPart } from '@/shared/models/ids'
 import { attendanceWindow, limaDateParts } from '@/shared/attendance/rules'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
@@ -84,21 +86,11 @@ export async function verifyPanelStudent(request: Request): Promise<ServerActor>
   requireVerifiedEmail(actor)
   requireRoles(actor, STUDENT)
 
-  const account = await getAdminFirestore().collection(COLLECTIONS.users).doc(actor.uid).get()
-  if (account.get('status') !== 'activo' || account.get('role') !== 'estudiante') {
-    throw new HttpError(403, 'inactive-account', 'La cuenta estudiantil debe estar activa.')
-  }
+  await requireActiveAccount(actor.uid, {
+    role: 'estudiante',
+    message: 'La cuenta estudiantil debe estar activa.',
+  })
   return actor
-}
-
-async function readStudentProfile(uid: string): Promise<StudentProfile | null> {
-  const snapshot = await getAdminFirestore().collection(COLLECTIONS.students).doc(uid).get()
-  return snapshot.exists ? mapStudent(snapshot.id, snapshot.data()) : null
-}
-
-async function readAccount(uid: string): Promise<AppUser | null> {
-  const snapshot = await getAdminFirestore().collection(COLLECTIONS.users).doc(uid).get()
-  return snapshot.exists ? mapAppUser(snapshot.id, snapshot.data()) : null
 }
 
 async function readPhotoUrl(uid: string): Promise<string | null> {
@@ -111,150 +103,43 @@ async function readPhotoUrl(uid: string): Promise<string | null> {
 }
 
 async function readEnrollments(actor: ServerActor): Promise<Enrollment[]> {
-  const snapshot = await getAdminFirestore()
-    .collection(COLLECTIONS.enrollments)
-    .where('studentId', '==', actor.uid)
-    .orderBy('courseId')
-    .limit(MAX_ENROLLMENTS)
-    .get()
-
-  return snapshot.docs.flatMap((document) => {
-    const enrollment = mapEnrollment(document.id, document.data())
-    return enrollment ? [enrollment] : []
-  })
+  return readStudentEnrollments(actor.uid, MAX_ENROLLMENTS)
 }
 
 async function readCourses(courseIds: string[]): Promise<Map<string, Course>> {
-  const courses = new Map<string, Course>()
-  const unique = [...new Set(courseIds)]
-  if (unique.length === 0) return courses
-
-  const db = getAdminFirestore()
-  for (const group of chunk(unique, 100)) {
-    const documents = await db.getAll(
-      ...group.map((courseId) => db.collection(COLLECTIONS.courses).doc(courseId)),
-    )
-    for (const document of documents) {
-      const course = mapCourse(document.id, document.data())
-      if (course) courses.set(document.id, course)
-    }
-  }
-  return courses
-}
-
-async function readTeachers(teacherUids: string[]): Promise<Map<string, TeacherProfile>> {
-  const teachers = new Map<string, TeacherProfile>()
-  const unique = [...new Set(teacherUids)]
-  if (unique.length === 0) return teachers
-
-  const db = getAdminFirestore()
-  for (const group of chunk(unique, 100)) {
-    const documents = await db.getAll(
-      ...group.map((teacherUid) => db.collection(COLLECTIONS.teachers).doc(teacherUid)),
-    )
-    for (const document of documents) {
-      const teacher = mapTeacher(document.id, document.data())
-      if (teacher) teachers.set(document.id, teacher)
-    }
-  }
-  return teachers
+  return readCoursesByIds(courseIds)
 }
 
 async function readSchedules(courseIds: string[]): Promise<Schedule[]> {
   if (courseIds.length === 0) return []
-  const db = getAdminFirestore()
-  const schedules: Schedule[] = []
-
-  for (const group of chunk(courseIds, 10)) {
-    const snapshot = await db
-      .collection(COLLECTIONS.schedules)
-      .where('courseId', 'in', group)
-      .orderBy('dayOfWeek')
-      .orderBy('startTime')
-      .get()
-    schedules.push(
-      ...snapshot.docs.flatMap((document) => {
-        const schedule = mapSchedule(document.id, document.data())
-        return schedule ? [schedule] : []
-      }),
-    )
-  }
-  return schedules
+  return readSchedulesByCourseIds(courseIds)
 }
 
 async function readAttendance(actor: ServerActor): Promise<AttendanceRecord[]> {
-  const snapshot = await getAdminFirestore()
-    .collection(COLLECTIONS.attendance)
-    .where('studentId', '==', actor.uid)
-    .orderBy('markedAt', 'desc')
-    .limit(MAX_ATTENDANCE)
-    .get()
-
-  return snapshot.docs.flatMap((document) => {
-    const record = mapAttendance(document.id, document.data())
-    return record ? [record] : []
-  })
+  return readAttendanceByStudent(actor.uid, MAX_ATTENDANCE)
 }
 
 async function readSessionsByIds(sessionIds: string[]): Promise<Map<string, ClassSession>> {
   const sessions = new Map<string, ClassSession>()
-  const unique = [...new Set(sessionIds)]
-  if (unique.length === 0) return sessions
-
-  const db = getAdminFirestore()
-  for (const group of chunk(unique, MAX_SESSIONS)) {
-    const documents = await db.getAll(
-      ...group.map((sessionId) => db.collection(COLLECTIONS.sessions).doc(sessionId)),
-    )
-    for (const document of documents) {
-      const session = mapClassSession(document.id, document.data())
-      if (session) sessions.set(document.id, session)
-    }
+  if (sessionIds.length === 0) return sessions
+  for (const session of await readStoredSessionsByIds(sessionIds)) {
+    sessions.set(session.id, session)
   }
   return sessions
 }
 
 async function readNotifications(actor: ServerActor): Promise<AppNotification[]> {
-  const snapshot = await getAdminFirestore()
-    .collection(COLLECTIONS.notifications)
-    .where('userUid', '==', actor.uid)
-    .orderBy('createdAt', 'desc')
-    .limit(MAX_NOTIFICATIONS)
-    .get()
-
-  return snapshot.docs.flatMap((document) => {
-    const notification = mapNotification(document.id, document.data())
-    return notification ? [notification] : []
-  })
+  return readNotificationsByUser(actor.uid, MAX_NOTIFICATIONS)
 }
 
 async function readTodaySessions(courseIds: string[], todayKey: string): Promise<ClassSession[]> {
   if (courseIds.length === 0) return []
-  const db = getAdminFirestore()
-  const sessions: ClassSession[] = []
-
-  for (const group of chunk(courseIds, 10)) {
-    const snapshot = await db
-      .collection(COLLECTIONS.sessions)
-      .where('courseId', 'in', group)
-      .where('dateKey', '==', todayKey)
-      .get()
-    sessions.push(
-      ...snapshot.docs.flatMap((document) => {
-        const session = mapClassSession(document.id, document.data())
-        return session ? [session] : []
-      }),
-    )
-  }
-  return sessions
+  return readSessionsByCourseDate(courseIds, todayKey)
 }
 
 async function readSettings(): Promise<AttendanceSettings | null> {
-  const snapshot = await getAdminFirestore()
-    .collection(SETTINGS_COLLECTION)
-    .doc(ATTENDANCE_SETTINGS_DOC)
-    .get()
-  return snapshot.exists ? mapAttendanceSettings(snapshot.data()) : null
+  const snapshot = await readAttendanceSettingsDocument()
+  return snapshot.exists ? mapAttendanceSettings(snapshot.data) : null
 }
 
 function countAttendance(records: AttendanceRecord[]) {
@@ -344,7 +229,7 @@ export async function readStudentPanel(actor: ServerActor): Promise<StudentPanel
   const [student, account, photoUrl, enrollments, attendance, notifications, settings] =
     await Promise.all([
       readStudentProfile(actor.uid),
-      readAccount(actor.uid),
+      readAppUser(actor.uid),
       readPhotoUrl(actor.uid),
       readEnrollments(actor),
       readAttendance(actor),
@@ -354,7 +239,7 @@ export async function readStudentPanel(actor: ServerActor): Promise<StudentPanel
 
   const courseIds = [...new Set(enrollments.map((enrollment) => enrollment.courseId))]
   const [courses, schedules] = await Promise.all([readCourses(courseIds), readSchedules(courseIds)])
-  const teachers = await readTeachers(
+  const teachers = await readTeacherProfiles(
     [...courses.values()].map((course) => course.teacherUid).filter(Boolean),
   )
   const sessions = await readSessionsByIds(attendance.map((record) => record.sessionId))
@@ -515,6 +400,24 @@ async function markNotificationRead(
   notificationId: string,
 ): Promise<StudentActionResponse> {
   const id = safeNotificationId(notificationId)
+  if (isPostgresBackendEnabled()) {
+    const db = getPrisma()
+    const row = await db.notification.findUnique({ where: { id } })
+    if (!row || row.userUid !== actor.uid) {
+      notFound('La notificación no existe o no pertenece a tu cuenta.')
+    }
+    if (row.read) {
+      return { message: 'La notificación ya estaba marcada como leída.', updated: 0 }
+    }
+    const updated = await db.notification.updateMany({
+      where: { id, userUid: actor.uid, read: false },
+      data: { read: true },
+    })
+    if (updated.count === 0) {
+      return { message: 'La notificación ya estaba marcada como leída.', updated: 0 }
+    }
+    return { message: 'Notificación marcada como leída.', updated: 1 }
+  }
   const db = getAdminFirestore()
   const reference = db.collection(COLLECTIONS.notifications).doc(id)
   const snapshot = await reference.get()
@@ -531,6 +434,35 @@ async function markNotificationRead(
 }
 
 async function markAllNotificationsRead(actor: ServerActor): Promise<StudentActionResponse> {
+  if (isPostgresBackendEnabled()) {
+    const db = getPrisma()
+    const rows = await db.notification.findMany({
+      where: { userUid: actor.uid, read: false },
+      select: { id: true },
+      take: MAX_NOTIFICATIONS,
+    })
+    if (rows.length === 0) {
+      return { message: 'No tienes notificaciones pendientes.', updated: 0 }
+    }
+    const result = await db.notification.updateMany({
+      where: {
+        id: { in: rows.map((row) => row.id) },
+        userUid: actor.uid,
+        read: false,
+      },
+      data: { read: true },
+    })
+    if (result.count === 0) {
+      return { message: 'No tienes notificaciones pendientes.', updated: 0 }
+    }
+    return {
+      message:
+        result.count === 1
+          ? 'Se marcó 1 notificación como leída.'
+          : `Se marcaron ${result.count} notificaciones como leídas.`,
+      updated: result.count,
+    }
+  }
   const db = getAdminFirestore()
   const snapshot = await db
     .collection(COLLECTIONS.notifications)
