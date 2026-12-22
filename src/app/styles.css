@@ -60,3 +60,127 @@
 .site-bypass-link:focus {
   transform: translateY(0);
 }
+
+/* ==========================================================================
+   Pantalla de acceso (login)
+   - Fondo azul profundo con grilla tenue y halos de luz.
+   - Animaciones decorativas (escaneo QR, tarjetas flotantes, pulso y entrada).
+   - Se desactivan automáticamente si el usuario prefiere movimiento reducido.
+   ========================================================================== */
+
+.login-shell {
+  background:
+    radial-gradient(circle at 12% 12%, rgba(35, 110, 170, 0.45), transparent 36%),
+    radial-gradient(circle at 88% 78%, rgba(30, 136, 200, 0.28), transparent 42%),
+    linear-gradient(135deg, #061321 0%, #0b2239 52%, #08192b 100%);
+}
+
+.login-grid-overlay {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse at center, black 35%, transparent 78%);
+}
+
+.login-scan-line {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 8%;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #38bdf8 20%,
+    #7dd3fc 50%,
+    #38bdf8 80%,
+    transparent
+  );
+  box-shadow: 0 0 18px 4px rgba(56, 189, 248, 0.55);
+  animation: login-scan 3.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes login-scan {
+  0% {
+    top: 8%;
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  48% {
+    top: 90%;
+    opacity: 1;
+  }
+  60%,
+  100% {
+    top: 90%;
+    opacity: 0;
+  }
+}
+
+.login-float {
+  animation: login-float 6s ease-in-out infinite;
+}
+
+.login-float-delayed {
+  animation: login-float 7s ease-in-out -2.4s infinite;
+}
+
+@keyframes login-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+.login-pulse-dot {
+  animation: login-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes login-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.login-card-enter {
+  animation: login-card-enter 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes login-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-scan-line,
+  .login-float,
+  .login-float-delayed,
+  .login-pulse-dot,
+  .login-card-enter {
+    animation: none;
+  }
+
+  .login-scan-line {
+    top: 50%;
+    opacity: 0.55;
+  }
+}
