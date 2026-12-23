@@ -15,12 +15,14 @@ Las operaciones privilegiadas (validar QR, registrar asistencia, asignar roles, 
 
 La preparación bajo demanda puede ejecutarse cuando una persona carga el panel
 docente o solicita un token QR. Para la ejecución desatendida, `vercel.json`
-declara un Cron de Vercel que invoca `GET /api/internal/attendance/tick` cada
-10 minutos; exige `CRON_SECRET` en el entorno de Production (Vercel lo envía
+declara un Cron diario (plan Hobby de Vercel: máximo una ejecución al día) que
+invoca `GET /api/internal/attendance/tick` a las 12:00 UTC (07:00 en
+America/Lima); exige `CRON_SECRET` en el entorno de Production (Vercel lo envía
 como `Authorization: Bearer <CRON_SECRET>`). Sin ese secreto el endpoint responde
-503 `cron-not-configured` y lo registra en los logs. En planes con frecuencia de
-Cron limitada, un scheduler externo puede llamar al mismo endpoint (GET o POST)
-con el mismo Bearer. Cloud Scheduler y Cloud Functions no se usan en Spark.
+503 `cron-not-configured` y lo registra en los logs. Para intervalos de 5 a 10
+minutos, configura un disparador externo (GitHub Actions, cron-job.org u otro)
+que llame al mismo endpoint (GET o POST) con `Authorization: Bearer <CRON_SECRET>`.
+Cloud Scheduler y Cloud Functions no se usan en Spark.
 
 ## Cloud Functions
 
@@ -231,11 +233,14 @@ activada y el usuario lo autorice.
   `Authorization: Bearer <CRON_SECRET>` con comparación en tiempo constante.
   Sin secreto responde 401/403 sin ejecutar nada; si `CRON_SECRET` falta en el
   servidor responde 503 `cron-not-configured` y lo deja en los logs.
-- `vercel.json` programa el tick cada 10 minutos (`*/10 * * * *`) en
-  `/api/internal/attendance/tick`; Vercel Cron lo llama con `GET` y el header
-  Bearer. Configura `CRON_SECRET` en Vercel Production o el cron recibirá 503.
-  Si el plan limita la frecuencia de Cron, usa un scheduler externo contra el
-  mismo endpoint con el mismo secreto.
+- `vercel.json` programa un Cron diario en `/api/internal/attendance/tick`
+  (`0 12 * * *`, 07:00 en America/Lima): en el plan Hobby de Vercel el máximo es
+  una ejecución al día. Vercel Cron lo llama con `GET` y el header Bearer;
+  configura `CRON_SECRET` en Vercel Production o el cron recibirá 503.
+- Para intervalos de 5 a 10 minutos, usa un disparador externo (como GitHub
+  Actions o cron-job.org) contra el mismo endpoint con
+  `Authorization: Bearer <CRON_SECRET>`; Vercel Hobby no permite cron más
+  frecuente.
 - El tick materializa las sesiones de hoy, avanza las preparadas automáticamente,
   genera ausencias en lotes acotados y guarda `lastTickAt`/contadores de forma
   idempotente. Las sesiones manuales no se cierran solas.

@@ -254,6 +254,9 @@ export async function readStudentProfiles(uids: string[]): Promise<Map<string, S
     }
   }
 
+  if (missing.length === 0) return result
+  if (isPostgresBackendEnabled() && !isFirebaseAdminConfigured()) return result
+
   const db = getAdminFirestore()
   for (const group of chunk(missing, 100)) {
     let documents: DocumentSnapshot[]
@@ -272,6 +275,49 @@ export async function readStudentProfiles(uids: string[]): Promise<Map<string, S
       if (!document.exists) continue
       const student = mapStudent(document.id, document.data())
       if (student) result.set(document.id, student)
+    }
+  }
+  return result
+}
+
+export async function readAppUsers(uids: string[]): Promise<Map<string, AppUser>> {
+  const result = new Map<string, AppUser>()
+  const unique = [...new Set(uids)]
+  if (unique.length === 0) return result
+  let missing = unique
+
+  if (isPostgresBackendEnabled()) {
+    try {
+      const rows = await getPrisma().user.findMany({ where: { uid: { in: unique } } })
+      for (const row of rows) {
+        const user = fromSqlUser(row)
+        if (user) result.set(user.uid, user)
+      }
+      missing = unique.filter((uid) => !result.has(uid))
+    } catch (error) {
+      logServerError('identity-store:users', error, { count: unique.length })
+    }
+  }
+
+  if (missing.length === 0) return result
+  if (isPostgresBackendEnabled() && !isFirebaseAdminConfigured()) return result
+
+  const db = getAdminFirestore()
+  for (const group of chunk(missing, 100)) {
+    let documents: DocumentSnapshot[]
+    try {
+      documents = await db.getAll(...group.map((uid) => db.collection(COLLECTIONS.users).doc(uid)))
+    } catch (error) {
+      if (isPostgresBackendEnabled()) {
+        logServerError('identity-store:users-fallback', error, { count: group.length })
+        continue
+      }
+      throw error
+    }
+    for (const document of documents) {
+      if (!document.exists) continue
+      const user = mapAppUser(document.id, document.data())
+      if (user) result.set(document.id, user)
     }
   }
   return result

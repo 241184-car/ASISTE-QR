@@ -9,6 +9,8 @@ import {
   listTeachersPage,
   listUsersPage,
   readAppUser,
+  readAppUsers,
+  readStudentProfiles,
   readTeacherProfiles,
   requireActiveAccount,
 } from '@/backend/lib/identity-store'
@@ -67,6 +69,9 @@ import type {
   AdminResource,
   AdminRow,
   AdminRowCourse,
+  AdminRowRecipient,
+  AdminRowStudent,
+  AdminRowTeacher,
   AdminSchedule,
 } from '@/shared/contracts/admin'
 
@@ -211,7 +216,88 @@ async function loadCourseMeta(courseIds: string[]): Promise<Map<string, AdminRow
   return result
 }
 
-async function attachCourseMeta(resource: AdminResource, rows: AdminRow[]): Promise<AdminRow[]> {
+async function loadStudentMeta(uids: string[]): Promise<Map<string, AdminRowStudent>> {
+  const unique = [...new Set(uids)]
+  const result = new Map<string, AdminRowStudent>()
+  if (unique.length === 0) return result
+
+  try {
+    const students = await readStudentProfiles(unique)
+    for (const [id, student] of students) {
+      result.set(id, {
+        id,
+        code: student.code,
+        fullName: student.fullName,
+        email: student.email,
+        program: student.program,
+        status: student.status,
+      })
+    }
+  } catch (error) {
+    logServerError('admin-panel:student-meta', error, { count: unique.length })
+  }
+  return result
+}
+
+async function loadTeacherMeta(uids: string[]): Promise<Map<string, AdminRowTeacher>> {
+  const unique = [...new Set(uids)]
+  const result = new Map<string, AdminRowTeacher>()
+  if (unique.length === 0) return result
+
+  try {
+    const teachers = await readTeacherProfiles(unique)
+    for (const [id, teacher] of teachers) {
+      result.set(id, {
+        id,
+        code: teacher.code,
+        fullName: teacher.fullName,
+        email: teacher.email,
+        department: teacher.department,
+        status: teacher.status,
+      })
+    }
+  } catch (error) {
+    logServerError('admin-panel:teacher-meta', error, { count: unique.length })
+  }
+  return result
+}
+
+async function loadRecipientMeta(uids: string[]): Promise<Map<string, AdminRowRecipient>> {
+  const unique = [...new Set(uids)]
+  const result = new Map<string, AdminRowRecipient>()
+  if (unique.length === 0) return result
+
+  try {
+    const users = await readAppUsers(unique)
+    for (const [id, user] of users) {
+      result.set(id, {
+        id,
+        fullName: user.fullName,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+      })
+    }
+  } catch (error) {
+    logServerError('admin-panel:recipient-meta', error, { count: unique.length })
+  }
+  return result
+}
+
+function prefixedId(value: string, prefix: string): string | undefined {
+  if (!value.startsWith(prefix)) return undefined
+  return value.slice(prefix.length).trim() || undefined
+}
+
+function notificationRecipientId(detail: string): string | undefined {
+  const marker = ' · Destinatario: '
+  const index = detail.lastIndexOf(marker)
+  if (index === -1) return undefined
+  return detail.slice(index + marker.length).trim() || undefined
+}
+
+async function attachMeta(resource: AdminResource, rows: AdminRow[]): Promise<AdminRow[]> {
+  if (rows.length === 0) return rows
   if (resource === 'courses') {
     const meta = await loadCourseMeta(rows.map((row) => row.id))
     return rows.map((row) => {
@@ -226,6 +312,58 @@ async function attachCourseMeta(resource: AdminResource, rows: AdminRow[]): Prom
     return rows.map((row) => {
       const course = row.schedule ? meta.get(row.schedule.courseId) : undefined
       return course ? { ...row, course } : row
+    })
+  }
+  if (resource === 'teachers') {
+    const meta = await loadTeacherMeta(rows.map((row) => row.id))
+    return rows.map((row) => {
+      const teacher = meta.get(row.id)
+      return teacher ? { ...row, teacher } : row
+    })
+  }
+  if (resource === 'students') {
+    const meta = await loadStudentMeta(rows.map((row) => row.id))
+    return rows.map((row) => {
+      const student = meta.get(row.id)
+      return student ? { ...row, student } : row
+    })
+  }
+  if (resource === 'enrollments') {
+    const studentIds = rows.flatMap((row) => {
+      const id = prefixedId(row.title, 'Estudiante: ')
+      return id ? [id] : []
+    })
+    const courseIds = rows.flatMap((row) => {
+      const id = prefixedId(row.detail, 'Curso: ')
+      return id ? [id] : []
+    })
+    const [courses, students] = await Promise.all([
+      loadCourseMeta(courseIds),
+      loadStudentMeta(studentIds),
+    ])
+    return rows.map((row) => {
+      const studentId = prefixedId(row.title, 'Estudiante: ')
+      const courseId = prefixedId(row.detail, 'Curso: ')
+      const course = courseId ? courses.get(courseId) : undefined
+      const student = studentId ? students.get(studentId) : undefined
+      return {
+        ...row,
+        ...(course && { course }),
+        ...(student && { student }),
+      }
+    })
+  }
+  if (resource === 'notifications') {
+    const recipients = await loadRecipientMeta(
+      rows.flatMap((row) => {
+        const id = notificationRecipientId(row.detail)
+        return id ? [id] : []
+      }),
+    )
+    return rows.map((row) => {
+      const id = notificationRecipientId(row.detail)
+      const recipient = id ? recipients.get(id) : undefined
+      return recipient ? { ...row, recipient } : row
     })
   }
   return rows
@@ -263,25 +401,27 @@ export async function readAdminPage(
   }
   if (isPostgresBackendEnabled() && resource === 'teachers') {
     const page = await listTeachersPage(cursor, PAGE_SIZE)
+    const rows: AdminRow[] = page.items.map((teacher) => ({
+      id: teacher.uid,
+      title: normalizeText(teacher.fullName) || teacher.fullName,
+      detail: teacher.code + ' · ' + displayTeacherDepartment(teacher.department),
+      status: teacher.status,
+    }))
     return {
-      rows: page.items.map((teacher) => ({
-        id: teacher.uid,
-        title: normalizeText(teacher.fullName) || teacher.fullName,
-        detail: teacher.code + ' · ' + displayTeacherDepartment(teacher.department),
-        status: teacher.status,
-      })),
+      rows: await attachMeta(resource, rows),
       nextCursor: page.nextCursor,
     }
   }
   if (isPostgresBackendEnabled() && resource === 'students') {
     const page = await listStudentsPage(cursor, PAGE_SIZE)
+    const rows: AdminRow[] = page.items.map((student) => ({
+      id: student.uid,
+      title: student.fullName,
+      detail: student.code + ' · ' + student.program,
+      status: student.status,
+    }))
     return {
-      rows: page.items.map((student) => ({
-        id: student.uid,
-        title: student.fullName,
-        detail: student.code + ' · ' + student.program,
-        status: student.status,
-      })),
+      rows: await attachMeta(resource, rows),
       nextCursor: page.nextCursor,
     }
   }
@@ -295,31 +435,33 @@ export async function readAdminPage(
       code: course.enrollmentCode || undefined,
     }))
     return {
-      rows: await attachCourseMeta(resource, rows),
+      rows: await attachMeta(resource, rows),
       nextCursor: page.nextCursor,
     }
   }
   if (isPostgresBackendEnabled() && resource === 'enrollments') {
     const page = await listEnrollmentsPage(cursor, PAGE_SIZE)
+    const rows: AdminRow[] = page.items.map((enrollment) => ({
+      id: enrollment.id,
+      title: 'Estudiante: ' + enrollment.studentId,
+      detail: 'Curso: ' + enrollment.courseId,
+      status: enrollment.status,
+    }))
     return {
-      rows: page.items.map((enrollment) => ({
-        id: enrollment.id,
-        title: 'Estudiante: ' + enrollment.studentId,
-        detail: 'Curso: ' + enrollment.courseId,
-        status: enrollment.status,
-      })),
+      rows: await attachMeta(resource, rows),
       nextCursor: page.nextCursor,
     }
   }
   if (isPostgresBackendEnabled() && resource === 'notifications') {
     const page = await listNotificationsPage(cursor, PAGE_SIZE)
+    const rows: AdminRow[] = page.items.map((notice) => ({
+      id: notice.id,
+      title: notice.title,
+      detail: notice.body + ' · Destinatario: ' + notice.userUid,
+      status: notice.read ? 'Leído' : 'Pendiente',
+    }))
     return {
-      rows: page.items.map((notice) => ({
-        id: notice.id,
-        title: notice.title,
-        detail: notice.body + ' · Destinatario: ' + notice.userUid,
-        status: notice.read ? 'Leído' : 'Pendiente',
-      })),
+      rows: await attachMeta(resource, rows),
       nextCursor: page.nextCursor,
     }
   }
@@ -336,7 +478,7 @@ export async function readAdminPage(
       return schedule ? [scheduleAdminRow(schedule.id, schedule)] : []
     })
     return {
-      rows: await attachCourseMeta(resource, items),
+      rows: await attachMeta(resource, items),
       nextCursor: rows.length > PAGE_SIZE ? page.at(-1)!.id : null,
     }
   }
@@ -354,7 +496,7 @@ export async function readAdminPage(
     return row ? [row] : []
   })
   return {
-    rows: await attachCourseMeta(resource, rows),
+    rows: await attachMeta(resource, rows),
     nextCursor: snapshot.docs.length > PAGE_SIZE ? page.at(-1)!.id : null,
   }
 }

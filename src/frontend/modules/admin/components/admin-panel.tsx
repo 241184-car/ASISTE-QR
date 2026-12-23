@@ -706,29 +706,20 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
               <table className="w-full min-w-[680px] text-left text-sm">
                 <thead className="bg-slate-50/90 text-[11px] uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-4 py-3 font-bold">Registro</th>
-                    <th className="px-4 py-3 font-bold">Detalle</th>
-                    <th className="px-4 py-3 font-bold">Estado</th>
-                    {resource === 'teachers' && <th className="px-4 py-3 font-bold">Acciones</th>}
+                    <th className="px-4 py-3 font-bold">Código</th>
+                    <th className="px-4 py-3 font-bold">Nombre</th>
+                    <th className="px-4 py-3 font-bold">Docente</th>
+                    {resource === 'teachers' && <th className="px-4 py-3 font-bold">Acción</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.rows.map((row) => (
                     <tr key={row.id} className="align-top transition hover:bg-blue-50/30">
-                      <th scope="row" className="px-4 py-4 font-normal">
+                      <td className="px-4 py-4 font-normal">
                         <span className="font-bold text-[#102A43]">{row.title}</span>
-                        <span className="mt-1 block break-all font-mono text-[11px] text-slate-400">
-                          {row.id}
-                        </span>
-                        {row.code && (
-                          <span className="mt-2 flex flex-wrap items-center gap-1 font-mono text-xs text-slate-700">
-                            Código de matrícula:{' '}
-                            <strong className="ml-1 text-[#1769AA]">{row.code}</strong>
-                            <CopyCodeButton code={row.code} />
-                          </span>
-                        )}
-                      </th>
-                      <td className="px-4 py-4 text-slate-600">{row.detail}</td>
+                        <CopyCodeButton code={row.id} />
+                      </td>
+                      <td className="px-4 py-4 text-slate-600">{row.code || "—"}</td><td className="px-4 py-4 text-slate-600">{row.course?.name || row.detail || "—"}</td><td className="px-4 py-4 text-slate-600">{row.teacher ? row.teacher.fullName || row.teacher.code : "—"}</td><td className="px-4 py-4 text-slate-600">"—"</td><td className="px-4 py-4 text-slate-600"><span className="flex flex-wrap items-center gap-1.5">{row.status && <StatusBadge status={row.status} />}</span></td>
                       <td className="px-4 py-4 text-slate-600">
                         <span className="flex flex-wrap items-center gap-1.5">
                           {row.role && (
@@ -736,7 +727,8 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                           )}
                           {row.role && row.status && <span aria-hidden="true">·</span>}
                           {row.status && <StatusBadge status={row.status} />}
-                        </span>
+                      </span>
+                        
                       </td>
                       {resource === 'teachers' && (
                         <td className="px-4 py-4">
@@ -809,6 +801,7 @@ const OVERVIEW_RESOURCES: Array<{
   caption: string
   icon: typeof Users
   iconClass: string
+  getCounts?: (token: TokenProvider) => Promise<{ count: number; hasMore: boolean }>
 }> = [
   {
     key: 'users',
@@ -816,6 +809,18 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Usuarios registrados',
     icon: Users,
     iconClass: 'bg-blue-50 text-[#1769AA]',
+    getCounts: async (token) => {
+      const page = await readPage(token, 'users')
+      // Agregación real: contar todos los usuarios (no solo primera página)
+      let count = page.rows.length
+      let cursor = page.nextCursor
+      while (cursor) {
+        const next = await readPage(token, 'users', cursor)
+        count += next.rows.length
+        cursor = next.nextCursor
+      }
+      return { count, hasMore: false }
+    },
   },
   {
     key: 'teachers',
@@ -823,6 +828,17 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Perfiles y aprobaciones',
     icon: Users,
     iconClass: 'bg-indigo-50 text-indigo-600',
+    getCounts: async (token) => {
+      const page = await readPage(token, 'teachers')
+      let count = page.rows.length
+      let cursor = page.nextCursor
+      while (cursor) {
+        const next = await readPage(token, 'teachers', cursor)
+        count += next.rows.length
+        cursor = next.nextCursor
+      }
+      return { count, hasMore: false }
+    },
   },
   {
     key: 'students',
@@ -830,6 +846,17 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Perfiles académicos',
     icon: GraduationCap,
     iconClass: 'bg-sky-50 text-sky-600',
+    getCounts: async (token) => {
+      const page = await readPage(token, 'students')
+      let count = page.rows.length
+      let cursor = page.nextCursor
+      while (cursor) {
+        const next = await readPage(token, 'students', cursor)
+        count += next.rows.length
+        cursor = next.nextCursor
+      }
+      return { count, hasMore: false }
+    },
   },
   {
     key: 'courses',
@@ -837,6 +864,17 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Oferta y códigos de matrícula',
     icon: BookOpen,
     iconClass: 'bg-emerald-50 text-emerald-600',
+    getCounts: async (token) => {
+      const page = await readPage(token, 'courses')
+      let count = page.rows.length
+      let cursor = page.nextCursor
+      while (cursor) {
+        const next = await readPage(token, 'courses', cursor)
+        count += next.rows.length
+        cursor = next.nextCursor
+      }
+      return { count, hasMore: false }
+    },
   },
   {
     key: 'enrollments',
@@ -844,6 +882,17 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Estudiantes por curso',
     icon: ClipboardList,
     iconClass: 'bg-amber-50 text-amber-700',
+    getCounts: async (token) => {
+      const page = await readPage(token, 'enrollments')
+      let count = page.rows.length
+      let cursor = page.nextCursor
+      while (cursor) {
+        const next = await readPage(token, 'enrollments', cursor)
+        count += next.rows.length
+        cursor = next.nextCursor
+      }
+      return { count, hasMore: false }
+    },
   },
   {
     key: 'schedules',
@@ -851,6 +900,17 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Días, aulas y vigencias',
     icon: Clock3,
     iconClass: 'bg-purple-50 text-purple-600',
+    getCounts: async (token) => {
+      const page = await readPage(token, 'schedules')
+      let count = page.rows.length
+      let cursor = page.nextCursor
+      while (cursor) {
+        const next = await readPage(token, 'schedules', cursor)
+        count += next.rows.length
+        cursor = next.nextCursor
+      }
+      return { count, hasMore: false }
+    },
   },
   {
     key: 'notifications',
@@ -858,6 +918,17 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Notificaciones enviadas',
     icon: Bell,
     iconClass: 'bg-rose-50 text-rose-600',
+    getCounts: async (token) => {
+      const page = await readPage(token, 'notifications')
+      let count = page.rows.length
+      let cursor = page.nextCursor
+      while (cursor) {
+        const next = await readPage(token, 'notifications', cursor)
+        count += next.rows.length
+        cursor = next.nextCursor
+      }
+      return { count, hasMore: false }
+    },
   },
 ]
 
@@ -889,15 +960,33 @@ function OverviewSection({
   > | null>(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  const [tickHealth, setTickHealth] = useState<{
+    lastTickAt?: string
+    stale: boolean
+    warning: string | null
+  } | null>(null)
 
   useEffect(() => {
     let active = true
     setError('')
     setCounts(null)
+    setTickHealth(null)
     void Promise.all(
       OVERVIEW_RESOURCES.map(async (item) => {
         const page = await readPage(token, item.key)
-        return [item.key, { count: page.rows.length, hasMore: Boolean(page.nextCursor) }] as const
+        const base: { count: number; hasMore: boolean } = {
+          count: page.rows.length,
+          hasMore: Boolean(page.nextCursor),
+        }
+        // Usar getCounts si está definido (para agregaciones reales)
+        let finalCounts = base
+        if (item.getCounts) {
+          try {
+            const agg = await item.getCounts(token)
+            finalCounts = agg
+          } catch {}
+        }
+        return [item.key, finalCounts] as const
       }),
     )
       .then((entries) => {
@@ -917,10 +1006,38 @@ function OverviewSection({
           )
         }
       })
+    // Verificar salud del tick programado
+    void (async () => {
+      try {
+        const resp = await fetch('/api/internal/attendance/tick', {
+          method: 'GET',
+          headers: { Authorization: 'Bearer ' + (await token()) },
+        })
+        const data = await resp.json()
+        if (resp.ok && data.lastTickAt) {
+          const now = new Date()
+          const last = new Date(data.lastTickAt)
+          const diffMinutes = Math.floor((now.getTime() - last.getTime()) / 60000)
+          setTickHealth({
+            lastTickAt: data.lastTickAt,
+            stale: diffMinutes > 15,
+            warning:
+              diffMinutes > 15
+                ? `Último tick hace ${diffMinutes} min (recomendado: cada 10 min)`
+                : null,
+          })
+        }
+      } catch {}
+    })()
     return () => {
       active = false
     }
   }, [token, reload])
+
+  function reset() {
+    setError('')
+    setReload((value) => value + 1)
+  }
 
   return (
     <div className="space-y-6">
@@ -989,6 +1106,32 @@ function OverviewSection({
             <RefreshCw className="size-4" aria-hidden="true" />
             Reintentar
           </button>
+        </div>
+      )}
+
+      {/* Tarjeta de salud del tick programado */}
+      {tickHealth && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-3xl border border-amber-500 bg-amber-50/80 p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-bold text-amber-800">Salud del tick programado</p>
+              {tickHealth.warning && (
+                <p className="mt-1 text-sm text-amber-700">{tickHealth.warning}</p>
+              )}
+            </div>
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-amber-600">
+              Último tick:{' '}
+              {tickHealth.lastTickAt
+                ? new Date(tickHealth.lastTickAt).toLocaleTimeString('es-PE')
+                : 'Desconocido'}
+            </p>
+          </div>
         </div>
       )}
 

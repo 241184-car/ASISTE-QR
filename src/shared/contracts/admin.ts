@@ -36,6 +36,35 @@ export type AdminRowCourse = {
   teacherName?: string
 }
 
+/** Metadatos legibles del perfil académico del estudiante. */
+export type AdminRowStudent = {
+  id: string
+  code: string
+  fullName: string
+  email?: string
+  program?: string
+  status?: string
+}
+
+/** Metadatos legibles del perfil académico del docente. */
+export type AdminRowTeacher = {
+  id: string
+  code: string
+  fullName: string
+  email?: string
+  department?: string
+  status?: string
+}
+
+/** Metadatos legibles de la cuenta destinataria de un aviso. */
+export type AdminRowRecipient = {
+  id: string
+  fullName: string
+  email?: string
+  role?: string
+  status?: string
+}
+
 export type AdminRow = {
   id: string
   title: string
@@ -45,6 +74,9 @@ export type AdminRow = {
   code?: string
   schedule?: AdminSchedule
   course?: AdminRowCourse
+  student?: AdminRowStudent
+  teacher?: AdminRowTeacher
+  recipient?: AdminRowRecipient
 }
 
 export type AdminSettings = {
