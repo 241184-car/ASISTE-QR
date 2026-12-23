@@ -706,10 +706,12 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
               <table className="w-full min-w-[680px] text-left text-sm">
                 <thead className="bg-slate-50/90 text-[11px] uppercase tracking-wider text-slate-500">
                   <tr>
+                    <th className="px-4 py-3 font-bold">Estudiante</th>
                     <th className="px-4 py-3 font-bold">Código</th>
-                    <th className="px-4 py-3 font-bold">Nombre</th>
-                    <th className="px-4 py-3 font-bold">Docente</th>
-                    {resource === 'teachers' && <th className="px-4 py-3 font-bold">Acción</th>}
+                    <th className="px-4 py-3 font-bold">Programa/Carrera</th>
+                    <th className="px-4 py-3 font-bold">Matrículas activas</th>
+                    <th className="px-4 py-3 font-bold">Estado</th>
+                    {resource !== 'users' && resource !== 'students' && <th className="px-4 py-3 font-bold">Acciones</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -719,7 +721,14 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                         <span className="font-bold text-[#102A43]">{row.title}</span>
                         <CopyCodeButton code={row.id} />
                       </td>
-                      <td className="px-4 py-4 text-slate-600">{row.code || "—"}</td><td className="px-4 py-4 text-slate-600">{row.course?.name || row.detail || "—"}</td><td className="px-4 py-4 text-slate-600">{row.teacher ? row.teacher.fullName || row.teacher.code : "—"}</td><td className="px-4 py-4 text-slate-600">"—"</td><td className="px-4 py-4 text-slate-600"><span className="flex flex-wrap items-center gap-1.5">{row.status && <StatusBadge status={row.status} />}</span></td>
+                      <td className="px-4 py-4 text-slate-600">{row.code || "—"}</td>
+                      <td className="px-4 py-4 text-slate-600">{row.student?.program || row.detail || "—"}</td>
+                      <td className="px-4 py-4 text-slate-600">—</td>
+                      <td className="px-4 py-4 text-slate-600">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          {row.status && <StatusBadge status={row.status} />}
+                        </span>
+                      </td>
                       <td className="px-4 py-4 text-slate-600">
                         <span className="flex flex-wrap items-center gap-1.5">
                           {row.role && (
@@ -730,11 +739,7 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                       </span>
                         
                       </td>
-                      {resource === 'teachers' && (
-                        <td className="px-4 py-4">
-                          <TeacherStatusActions token={token} row={row} onSaved={reset} />
-                        </td>
-                      )}
+
                     </tr>
                   ))}
                 </tbody>
