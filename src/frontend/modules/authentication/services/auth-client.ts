@@ -49,17 +49,6 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 // y la lectura de perfil contra las rutas SQL (/api/account/*).
 const USE_POSTGRES = process.env.NEXT_PUBLIC_DATA_BACKEND === 'postgres'
 
-export function validateStudentRegistration(input: {
-  fullName: string
-  email: string
-  password: string
-  confirmation: string
-  code: string
-  program: string
-}): string | null {
-  return validateRegistration({ ...input, role: 'estudiante' })
-}
-
 export async function loadProfile(uid: string): Promise<AppProfile | null> {
   const client = getFirebaseClient()
   if (!client) return null
@@ -216,27 +205,6 @@ export async function registerAccount(input: RegistrationInput): Promise<Registe
   } catch (error) {
     return { ok: false, error: translateAuthError(error) }
   }
-}
-
-/** Compatibilidad con el flujo anterior, solo para estudiantes. */
-export async function registerStudent(input: {
-  fullName: string
-  email: string
-  password: string
-  code: string
-  program: string
-  confirmation?: string
-}): Promise<RegisterResult> {
-  return registerAccount({
-    fullName: input.fullName,
-    email: input.email,
-    role: 'estudiante',
-    code: input.code,
-    program: input.program,
-    department: '',
-    password: input.password,
-    confirmation: input.confirmation ?? input.password,
-  })
 }
 
 export async function signInApp(email: string, password: string): Promise<AuthResult> {

@@ -58,6 +58,7 @@ import { LIMA_DAY_NAMES } from '@/shared/attendance/rules'
 import { displayTeacherDepartment, resolveTeacherDepartment } from '@/shared/constants/departments'
 import {
   ATTENDANCE_SETTINGS_DOC,
+  ATTENDANCE_TICK_DOC,
   COLLECTIONS,
   SETTINGS_COLLECTION,
 } from '@/shared/models/collections'
@@ -73,6 +74,7 @@ import type {
   AdminRowStudent,
   AdminRowTeacher,
   AdminSchedule,
+  AdminTickHealth,
 } from '@/shared/contracts/admin'
 
 export async function verifyPanelAdministrator(request: Request): Promise<ServerActor> {
@@ -370,6 +372,64 @@ async function attachMeta(resource: AdminResource, rows: AdminRow[]): Promise<Ad
 }
 
 const PAGE_SIZE = 25
+const TICK_STALE_AFTER_MS = 26 * 60 * 60 * 1000
+
+function toTickDate(value: unknown): Date | null {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value
+  }
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'toDate' in value &&
+    typeof (value as { toDate?: unknown }).toDate === 'function'
+  ) {
+    const date = (value as { toDate: () => unknown }).toDate()
+    return date instanceof Date && !Number.isNaN(date.getTime()) ? date : null
+  }
+  if (typeof value === 'string' || typeof value === 'number') {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? null : date
+  }
+  return null
+}
+
+/**
+ * Salud del tick programado: última fecha registrada y si supera el umbral
+ * diario esperado. Un fallo de lectura nunca impide cargar los ajustes.
+ */
+async function readAttendanceTickHealth(): Promise<AdminTickHealth | null> {
+  try {
+    let lastTickAt: Date | null = null
+    let runs = 0
+    if (isPostgresBackendEnabled()) {
+      const row = await getPrisma().attendanceTick.findUnique({
+        where: { id: ATTENDANCE_TICK_DOC },
+      })
+      if (!row) return null
+      lastTickAt = toTickDate(row.lastTickAt)
+      runs = Number.isInteger(row.runs) ? row.runs : 0
+    } else {
+      const snapshot = await getAdminFirestore()
+        .collection(SETTINGS_COLLECTION)
+        .doc(ATTENDANCE_TICK_DOC)
+        .get()
+      if (!snapshot.exists) return null
+      lastTickAt = toTickDate(snapshot.get('lastTickAt'))
+      const storedRuns = snapshot.get('runs')
+      runs = typeof storedRuns === 'number' && Number.isInteger(storedRuns) ? storedRuns : 0
+    }
+    if (!lastTickAt) return null
+    return {
+      lastTickAt: lastTickAt.toISOString(),
+      stale: Date.now() - lastTickAt.getTime() > TICK_STALE_AFTER_MS,
+      runs,
+    }
+  } catch (error) {
+    logServerError('admin-panel:tick-health', error)
+    return null
+  }
+}
 
 export async function readAdminPage(
   actor: ServerActor,
@@ -378,11 +438,15 @@ export async function readAdminPage(
 ): Promise<AdminPageData> {
   requireRoles(actor, ['administrador'])
   if (resource === 'settings') {
-    const snapshot = await readAttendanceSettingsDocument()
+    const [snapshot, tickHealth] = await Promise.all([
+      readAttendanceSettingsDocument(),
+      readAttendanceTickHealth(),
+    ])
     return {
       rows: [],
       nextCursor: null,
       settings: snapshot.exists && snapshot.data ? mapAttendanceSettings(snapshot.data) : null,
+      tickHealth,
     }
   }
 

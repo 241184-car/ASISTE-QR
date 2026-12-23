@@ -24,8 +24,13 @@ import {
 import { useAuth } from '@/frontend/modules/authentication/components/auth-provider'
 import { signOutApp } from '@/frontend/modules/authentication/services/auth-client'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
-import { TEACHER_DEPARTMENTS } from '@/shared/constants/departments'
-import type { AdminPageData, AdminResource, AdminRow } from '@/shared/contracts/admin'
+import { TEACHER_DEPARTMENTS, displayTeacherDepartment } from '@/shared/constants/departments'
+import type {
+  AdminPageData,
+  AdminResource,
+  AdminRow,
+  AdminTickHealth,
+} from '@/shared/contracts/admin'
 import {
   ScheduleCreateForm,
   ScheduleManager,
@@ -138,10 +143,14 @@ const STATUS_TONES: Record<string, string> = {
   pendiente: 'bg-amber-50 text-amber-800',
   inactivo: 'bg-slate-100 text-slate-600',
   suspendido: 'bg-red-50 text-red-700',
+  cerrado: 'bg-slate-100 text-slate-600',
+  retirado: 'bg-red-50 text-red-700',
+  leído: 'bg-sky-50 text-sky-700',
+  leido: 'bg-sky-50 text-sky-700',
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const tone = STATUS_TONES[status] ?? 'bg-slate-100 text-slate-600'
+  const tone = STATUS_TONES[status.toLowerCase()] ?? 'bg-slate-100 text-slate-600'
   return (
     <span
       className={
@@ -223,12 +232,21 @@ function TeacherStatusActions({
   )
 }
 
-function CopyCodeButton({ code }: { code: string }) {
+function CopyValueButton({
+  value,
+  label,
+  children = 'Copiar',
+}: {
+  value: string
+  label: string
+  children?: ReactNode
+}) {
   const [copied, setCopied] = useState(false)
   async function copy() {
     try {
-      await navigator.clipboard.writeText(code)
+      await navigator.clipboard.writeText(value)
       setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
     } catch {
       setCopied(false)
     }
@@ -237,9 +255,11 @@ function CopyCodeButton({ code }: { code: string }) {
     <button
       type="button"
       onClick={() => void copy()}
-      className="ml-2 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1769AA] transition hover:border-blue-200 hover:bg-blue-50"
+      aria-label={label}
+      title={label}
+      className="ml-1.5 inline-flex items-center rounded-lg border border-slate-200 bg-white px-2 py-0.5 align-middle text-[11px] font-semibold text-[#1769AA] transition hover:border-blue-200 hover:bg-blue-50"
     >
-      {copied ? 'Copiado' : 'Copiar'}
+      {copied ? 'Copiado' : children}
     </button>
   )
 }
@@ -288,7 +308,7 @@ function ReferenceField({
       <datalist id={listId}>
         {rows.map((row) => (
           <option key={row.id} value={row.id}>
-            {row.title}
+            {referenceOptionLabel(resource, row)}
           </option>
         ))}
       </datalist>
@@ -594,6 +614,247 @@ function RegenerateEnrollmentCodeForm({
   )
 }
 
+type TableResource = Exclude<AdminResource, 'schedules' | 'settings'>
+
+const TABLE_COLUMNS: Record<TableResource, string[]> = {
+  users: ['Usuario', 'Correo', 'Rol', 'Estado'],
+  teachers: ['Docente', 'Código', 'Departamento', 'Estado', 'Acciones'],
+  students: ['Estudiante', 'Código', 'Programa', 'Estado'],
+  courses: ['Curso', 'Periodo', 'Docente', 'Código de matrícula', 'Estado'],
+  enrollments: ['Estudiante', 'Curso', 'Estado'],
+  notifications: ['Aviso', 'Destinatario', 'Estado'],
+}
+
+function isTableResource(resource: AdminResource): resource is TableResource {
+  return resource !== 'schedules' && resource !== 'settings'
+}
+
+/** Divide un detalle «parte · parte» sin exponer identificadores técnicos. */
+function splitDetail(detail: string) {
+  const marker = ' · '
+  const index = detail.indexOf(marker)
+  if (index === -1) return { primary: detail.trim(), secondary: '' }
+  return {
+    primary: detail.slice(0, index).trim(),
+    secondary: detail.slice(index + marker.length).trim(),
+  }
+}
+
+function orDash(value: string | undefined | null): string {
+  return value && value.trim() ? value : '—'
+}
+
+function referenceOptionLabel(resource: AdminResource, row: AdminRow): string {
+  const detail = splitDetail(row.detail)
+  if (resource === 'teachers') {
+    const code = row.teacher?.code || detail.primary
+    const department = displayTeacherDepartment(row.teacher?.department) || detail.secondary
+    return [row.title, code, department].filter(Boolean).join(' · ')
+  }
+  if (resource === 'students') {
+    const code = row.student?.code || detail.primary
+    const program = row.student?.program || detail.secondary
+    return [row.title, code, program].filter(Boolean).join(' · ')
+  }
+  if (resource === 'users') return [row.title, row.detail].filter(Boolean).join(' · ')
+  return row.title
+}
+
+const NOTIFICATION_RECIPIENT_MARKER = ' · Destinatario: '
+
+function notificationBody(detail: string): string {
+  const index = detail.lastIndexOf(NOTIFICATION_RECIPIENT_MARKER)
+  return (index === -1 ? detail : detail.slice(0, index)).trim()
+}
+
+function notificationRecipientFallback(detail: string): string {
+  const index = detail.lastIndexOf(NOTIFICATION_RECIPIENT_MARKER)
+  return index === -1 ? '' : detail.slice(index + NOTIFICATION_RECIPIENT_MARKER.length).trim()
+}
+
+function StatusCell({ status }: { status?: string }) {
+  return (
+    <td className="px-4 py-4 align-top">
+      {status ? <StatusBadge status={status} /> : <span className="text-slate-400">—</span>}
+    </td>
+  )
+}
+
+function AdminRowCells({
+  resource,
+  row,
+  token,
+  onSaved,
+}: {
+  resource: TableResource
+  row: AdminRow
+  token: TokenProvider
+  onSaved: () => void
+}) {
+  const nameCell = 'px-4 py-4 align-top font-normal'
+  const secondaryText = 'mt-0.5 block text-xs font-normal text-slate-500'
+
+  if (resource === 'users') {
+    return (
+      <>
+        <th scope="row" className={nameCell}>
+          <span className="font-bold text-[#102A43]">{row.title || 'Sin nombre'}</span>
+          <CopyValueButton value={row.id} label="Copiar ID de la cuenta">
+            Copiar ID
+          </CopyValueButton>
+        </th>
+        <td className="px-4 py-4 align-top text-slate-600">{orDash(row.detail)}</td>
+        <td className="px-4 py-4 align-top">
+          {row.role ? (
+            <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold capitalize text-slate-700">
+              {row.role}
+            </span>
+          ) : (
+            <span className="text-slate-400">—</span>
+          )}
+        </td>
+        <StatusCell status={row.status} />
+      </>
+    )
+  }
+
+  if (resource === 'teachers') {
+    const teacher = row.teacher
+    const detail = splitDetail(row.detail)
+    return (
+      <>
+        <th scope="row" className={nameCell}>
+          <span className="block font-bold text-[#102A43]">
+            {teacher?.fullName || row.title || 'Docente'}
+          </span>
+          {teacher?.email && <span className={secondaryText}>{teacher.email}</span>}
+          <CopyValueButton value={row.id} label="Copiar ID del docente">
+            Copiar ID
+          </CopyValueButton>
+        </th>
+        <td className="px-4 py-4 align-top font-mono text-xs text-slate-600">
+          {orDash(teacher?.code || detail.primary)}
+        </td>
+        <td className="px-4 py-4 align-top text-slate-600">
+          {orDash(displayTeacherDepartment(teacher?.department) || detail.secondary)}
+        </td>
+        <StatusCell status={row.status ?? teacher?.status} />
+        <td className="px-4 py-4 align-top">
+          <TeacherStatusActions token={token} row={row} onSaved={onSaved} />
+        </td>
+      </>
+    )
+  }
+
+  if (resource === 'students') {
+    const student = row.student
+    const detail = splitDetail(row.detail)
+    return (
+      <>
+        <th scope="row" className={nameCell}>
+          <span className="block font-bold text-[#102A43]">
+            {student?.fullName || row.title || 'Estudiante'}
+          </span>
+          {student?.email && <span className={secondaryText}>{student.email}</span>}
+          <CopyValueButton value={row.id} label="Copiar ID del estudiante">
+            Copiar ID
+          </CopyValueButton>
+        </th>
+        <td className="px-4 py-4 align-top font-mono text-xs text-slate-600">
+          {orDash(student?.code || detail.primary)}
+        </td>
+        <td className="px-4 py-4 align-top text-slate-600">
+          {orDash(student?.program || detail.secondary)}
+        </td>
+        <StatusCell status={row.status ?? student?.status} />
+      </>
+    )
+  }
+
+  if (resource === 'courses') {
+    const course = row.course
+    const detail = splitDetail(row.detail)
+    const teacherDetail = /^Docente:\s*(.*)$/.exec(detail.secondary)
+    const teacherName = course?.teacherName || teacherDetail?.[1] || ''
+    const courseTitle = course ? `${course.code} · ${course.name}` : row.title
+    return (
+      <>
+        <th scope="row" className={nameCell}>
+          <span className="font-bold text-[#102A43]">{courseTitle || 'Curso'}</span>
+          <CopyValueButton value={row.id} label="Copiar ID del curso">
+            Copiar ID
+          </CopyValueButton>
+        </th>
+        <td className="px-4 py-4 align-top text-slate-600">{orDash(detail.primary)}</td>
+        <td className="px-4 py-4 align-top text-slate-600">{orDash(teacherName)}</td>
+        <td className="px-4 py-4 align-top">
+          {row.code ? (
+            <span className="inline-flex flex-wrap items-center font-mono text-xs font-bold text-[#1769AA]">
+              {row.code}
+              <CopyValueButton value={row.code} label="Copiar código de matrícula" />
+            </span>
+          ) : (
+            <span className="text-slate-400">—</span>
+          )}
+        </td>
+        <StatusCell status={row.status} />
+      </>
+    )
+  }
+
+  if (resource === 'enrollments') {
+    const student = row.student
+    const course = row.course
+    const studentFallback = row.title.replace(/^Estudiante:\s*/, '')
+    const courseFallback = row.detail.replace(/^Curso:\s*/, '')
+    const courseTitle = course ? `${course.code} · ${course.name}` : courseFallback
+    return (
+      <>
+        <th scope="row" className={nameCell}>
+          <span className="block font-bold text-[#102A43]">
+            {orDash(student?.fullName || studentFallback)}
+          </span>
+          {student?.code && (
+            <span className="mt-0.5 block font-mono text-xs font-normal text-slate-500">
+              {student.code}
+            </span>
+          )}
+          {student?.program && <span className={secondaryText}>{student.program}</span>}
+        </th>
+        <td className="px-4 py-4 align-top text-slate-600">
+          <span className="block font-semibold text-slate-700">{orDash(courseTitle)}</span>
+          {course?.teacherName && (
+            <span className={secondaryText}>Docente: {course.teacherName}</span>
+          )}
+        </td>
+        <StatusCell status={row.status} />
+      </>
+    )
+  }
+
+  const recipient = row.recipient
+  const body = notificationBody(row.detail)
+  const recipientName = recipient?.fullName || notificationRecipientFallback(row.detail)
+  return (
+    <>
+      <th scope="row" className={nameCell}>
+        <span className="block font-bold text-[#102A43]">{row.title || 'Aviso'}</span>
+        {body && <span className={secondaryText + ' whitespace-pre-line'}>{body}</span>}
+      </th>
+      <td className="px-4 py-4 align-top text-slate-600">
+        <span className="block font-semibold text-slate-700">{orDash(recipientName)}</span>
+        {recipient?.email && <span className={secondaryText}>{recipient.email}</span>}
+        {recipient?.role && (
+          <span className={'mt-0.5 block text-xs font-normal capitalize text-slate-500'}>
+            {recipient.role}
+          </span>
+        )}
+      </td>
+      <StatusCell status={row.status} />
+    </>
+  )
+}
+
 function AdminSection({ resource, token }: { resource: AdminResource; token: TokenProvider }) {
   const [data, setData] = useState<AdminPageData | null>(null)
   const [cursor, setCursor] = useState<string>()
@@ -678,7 +939,7 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
           onSaved={reset}
         />
       )}
-      {data && resource !== 'settings' && resource !== 'schedules' && (
+      {data && isTableResource(resource) && (
         <section className={card} aria-label={sectionMeta.title}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -704,43 +965,20 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-slate-100">
               <table className="w-full min-w-[680px] text-left text-sm">
+                <caption className="sr-only">Listado de {sectionMeta.title.toLowerCase()}</caption>
                 <thead className="bg-slate-50/90 text-[11px] uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-4 py-3 font-bold">Estudiante</th>
-                    <th className="px-4 py-3 font-bold">Título</th>
-                    <th className="px-4 py-3 font-bold">Evento</th>
-                    <th className="px-4 py-3 font-bold">Tipo</th>
-                    <th className="px-4 py-3 font-bold">Fecha</th>
-                    <th className="px-4 py-3 font-bold">Estado</th>
-                    {resource !== 'users' && resource !== 'students' && resource !== 'notifications' && <th className="px-4 py-3 font-bold">Acciones</th>}
+                    {TABLE_COLUMNS[resource].map((label) => (
+                      <th key={label} scope="col" className="whitespace-nowrap px-4 py-3 font-bold">
+                        {label}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.rows.map((row) => (
                     <tr key={row.id} className="align-top transition hover:bg-blue-50/30">
-                      <td className="px-4 py-4 font-normal">
-                        <span className="font-bold text-[#102A43]">{row.title}</span>
-                        <CopyCodeButton code={row.id} />
-                      </td>
-                      <td className="px-4 py-4 text-slate-600">{row.code || "—"}</td>
-                      <td className="px-4 py-4 text-slate-600">{row.student?.program || row.detail || "—"}</td>
-                      <td className="px-4 py-4 text-slate-600">—</td>
-                      <td className="px-4 py-4 text-slate-600">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          {row.status && <StatusBadge status={row.status} />}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 text-slate-600">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          {row.role && (
-                            <span className="text-xs font-semibold capitalize">{row.role}</span>
-                          )}
-                          {row.role && row.status && <span aria-hidden="true">·</span>}
-                          {row.status && <StatusBadge status={row.status} />}
-                      </span>
-                        
-                      </td>
-
+                      <AdminRowCells resource={resource} row={row} token={token} onSaved={reset} />
                     </tr>
                   ))}
                 </tbody>
@@ -798,8 +1036,8 @@ type OverviewResource =
 
 /**
  * Tarjetas del resumen general.
- * Cada tarjeta es un acceso directo al módulo correspondiente y muestra cuántos registros
- * se cargaron en la primera página (con "+" cuando existen más páginas).
+ * Cada tarjeta es un acceso directo al módulo correspondiente y muestra el total
+ * de registros del recurso (con "+" si se superó el límite de páginas contadas).
  */
 const OVERVIEW_RESOURCES: Array<{
   key: OverviewResource
@@ -807,7 +1045,6 @@ const OVERVIEW_RESOURCES: Array<{
   caption: string
   icon: typeof Users
   iconClass: string
-  getCounts?: (token: TokenProvider) => Promise<{ count: number; hasMore: boolean }>
 }> = [
   {
     key: 'users',
@@ -815,18 +1052,6 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Usuarios registrados',
     icon: Users,
     iconClass: 'bg-blue-50 text-[#1769AA]',
-    getCounts: async (token) => {
-      const page = await readPage(token, 'users')
-      // Agregación real: contar todos los usuarios (no solo primera página)
-      let count = page.rows.length
-      let cursor = page.nextCursor
-      while (cursor) {
-        const next = await readPage(token, 'users', cursor)
-        count += next.rows.length
-        cursor = next.nextCursor
-      }
-      return { count, hasMore: false }
-    },
   },
   {
     key: 'teachers',
@@ -834,17 +1059,6 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Perfiles y aprobaciones',
     icon: Users,
     iconClass: 'bg-indigo-50 text-indigo-600',
-    getCounts: async (token) => {
-      const page = await readPage(token, 'teachers')
-      let count = page.rows.length
-      let cursor = page.nextCursor
-      while (cursor) {
-        const next = await readPage(token, 'teachers', cursor)
-        count += next.rows.length
-        cursor = next.nextCursor
-      }
-      return { count, hasMore: false }
-    },
   },
   {
     key: 'students',
@@ -852,17 +1066,6 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Perfiles académicos',
     icon: GraduationCap,
     iconClass: 'bg-sky-50 text-sky-600',
-    getCounts: async (token) => {
-      const page = await readPage(token, 'students')
-      let count = page.rows.length
-      let cursor = page.nextCursor
-      while (cursor) {
-        const next = await readPage(token, 'students', cursor)
-        count += next.rows.length
-        cursor = next.nextCursor
-      }
-      return { count, hasMore: false }
-    },
   },
   {
     key: 'courses',
@@ -870,17 +1073,6 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Oferta y códigos de matrícula',
     icon: BookOpen,
     iconClass: 'bg-emerald-50 text-emerald-600',
-    getCounts: async (token) => {
-      const page = await readPage(token, 'courses')
-      let count = page.rows.length
-      let cursor = page.nextCursor
-      while (cursor) {
-        const next = await readPage(token, 'courses', cursor)
-        count += next.rows.length
-        cursor = next.nextCursor
-      }
-      return { count, hasMore: false }
-    },
   },
   {
     key: 'enrollments',
@@ -888,17 +1080,6 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Estudiantes por curso',
     icon: ClipboardList,
     iconClass: 'bg-amber-50 text-amber-700',
-    getCounts: async (token) => {
-      const page = await readPage(token, 'enrollments')
-      let count = page.rows.length
-      let cursor = page.nextCursor
-      while (cursor) {
-        const next = await readPage(token, 'enrollments', cursor)
-        count += next.rows.length
-        cursor = next.nextCursor
-      }
-      return { count, hasMore: false }
-    },
   },
   {
     key: 'schedules',
@@ -906,17 +1087,6 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Días, aulas y vigencias',
     icon: Clock3,
     iconClass: 'bg-purple-50 text-purple-600',
-    getCounts: async (token) => {
-      const page = await readPage(token, 'schedules')
-      let count = page.rows.length
-      let cursor = page.nextCursor
-      while (cursor) {
-        const next = await readPage(token, 'schedules', cursor)
-        count += next.rows.length
-        cursor = next.nextCursor
-      }
-      return { count, hasMore: false }
-    },
   },
   {
     key: 'notifications',
@@ -924,19 +1094,23 @@ const OVERVIEW_RESOURCES: Array<{
     caption: 'Notificaciones enviadas',
     icon: Bell,
     iconClass: 'bg-rose-50 text-rose-600',
-    getCounts: async (token) => {
-      const page = await readPage(token, 'notifications')
-      let count = page.rows.length
-      let cursor = page.nextCursor
-      while (cursor) {
-        const next = await readPage(token, 'notifications', cursor)
-        count += next.rows.length
-        cursor = next.nextCursor
-      }
-      return { count, hasMore: false }
-    },
   },
 ]
+
+const MAX_OVERVIEW_PAGES = 50
+
+/** Recorre las páginas del recurso para mostrar un conteo real en la portada. */
+async function countOverviewResource(token: TokenProvider, resource: OverviewResource) {
+  let count = 0
+  let cursor: string | undefined
+  for (let pageIndex = 0; pageIndex < MAX_OVERVIEW_PAGES; pageIndex += 1) {
+    const page = await readPage(token, resource, cursor)
+    count += page.rows.length
+    if (!page.nextCursor) return { count, hasMore: false }
+    cursor = page.nextCursor
+  }
+  return { count, hasMore: true }
+}
 
 const quickActions: Array<{ label: string; target: AdminSectionKey; icon: typeof Users }> = [
   { label: 'Aprobar docentes', target: 'teachers', icon: Users },
@@ -966,44 +1140,33 @@ function OverviewSection({
   > | null>(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
-  const [tickHealth, setTickHealth] = useState<{
-    lastTickAt?: string
-    stale: boolean
-    warning: string | null
-  } | null>(null)
+  const [tickHealth, setTickHealth] = useState<AdminTickHealth | null | undefined>(undefined)
 
   useEffect(() => {
     let active = true
     setError('')
     setCounts(null)
-    setTickHealth(null)
-    void Promise.all(
-      OVERVIEW_RESOURCES.map(async (item) => {
-        const page = await readPage(token, item.key)
-        const base: { count: number; hasMore: boolean } = {
-          count: page.rows.length,
-          hasMore: Boolean(page.nextCursor),
-        }
-        // Usar getCounts si está definido (para agregaciones reales)
-        let finalCounts = base
-        if (item.getCounts) {
-          try {
-            const agg = await item.getCounts(token)
-            finalCounts = agg
-          } catch {}
-        }
-        return [item.key, finalCounts] as const
-      }),
-    )
-      .then((entries) => {
-        if (active) {
-          setCounts(
-            Object.fromEntries(entries) as Record<
-              OverviewResource,
-              { count: number; hasMore: boolean }
-            >,
-          )
-        }
+    setTickHealth(undefined)
+    void Promise.all([
+      Promise.all(
+        OVERVIEW_RESOURCES.map(async (item) => {
+          const result = await countOverviewResource(token, item.key)
+          return [item.key, result] as const
+        }),
+      ),
+      readPage(token, 'settings')
+        .then((page) => page.tickHealth ?? null)
+        .catch(() => null),
+    ])
+      .then(([entries, tick]) => {
+        if (!active) return
+        setCounts(
+          Object.fromEntries(entries) as Record<
+            OverviewResource,
+            { count: number; hasMore: boolean }
+          >,
+        )
+        setTickHealth(tick)
       })
       .catch((reason: unknown) => {
         if (active) {
@@ -1012,29 +1175,6 @@ function OverviewSection({
           )
         }
       })
-    // Verificar salud del tick programado
-    void (async () => {
-      try {
-        const resp = await fetch('/api/internal/attendance/tick', {
-          method: 'GET',
-          headers: { Authorization: 'Bearer ' + (await token()) },
-        })
-        const data = await resp.json()
-        if (resp.ok && data.lastTickAt) {
-          const now = new Date()
-          const last = new Date(data.lastTickAt)
-          const diffMinutes = Math.floor((now.getTime() - last.getTime()) / 60000)
-          setTickHealth({
-            lastTickAt: data.lastTickAt,
-            stale: diffMinutes > 15,
-            warning:
-              diffMinutes > 15
-                ? `Último tick hace ${diffMinutes} min (recomendado: cada 10 min)`
-                : null,
-          })
-        }
-      } catch {}
-    })()
     return () => {
       active = false
     }
@@ -1115,31 +1255,47 @@ function OverviewSection({
         </div>
       )}
 
-      {/* Tarjeta de salud del tick programado */}
-      {tickHealth && (
-        <div
-          role="alert"
-          className="flex flex-col gap-3 rounded-3xl border border-amber-500 bg-amber-50/80 p-4 sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div className="flex items-start gap-3">
-            <AlertCircle className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden="true" />
-            <div>
-              <p className="text-sm font-bold text-amber-800">Salud del tick programado</p>
-              {tickHealth.warning && (
-                <p className="mt-1 text-sm text-amber-700">{tickHealth.warning}</p>
-              )}
+      {/* Salud del tick programado: ahora se lee por el panel admin, sin invocar el cron interno. */}
+      {tickHealth !== undefined &&
+        (tickHealth === null || tickHealth.stale ? (
+          <div
+            role="status"
+            className="flex flex-col gap-3 rounded-3xl border border-amber-300 bg-amber-50/80 p-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircle className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-bold text-amber-800">
+                  {tickHealth === null
+                    ? 'Tick programado sin ejecuciones registradas'
+                    : 'Tick programado con más de 26 horas de atraso'}
+                </p>
+                <p className="mt-1 text-sm text-amber-700">
+                  {tickHealth === null
+                    ? 'Aún no hay una ejecución registrada del tick de asistencia.'
+                    : `Última ejecución: ${new Date(tickHealth.lastTickAt).toLocaleString('es-PE', { timeZone: 'America/Lima' })}.`}
+                </p>
+              </div>
             </div>
           </div>
-          <div>
-            <p className="text-xs font-semibold text-amber-600">
-              Último tick:{' '}
-              {tickHealth.lastTickAt
-                ? new Date(tickHealth.lastTickAt).toLocaleTimeString('es-PE')
-                : 'Desconocido'}
-            </p>
+        ) : (
+          <div
+            role="status"
+            className="flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs font-semibold text-emerald-800 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <span className="inline-flex items-center gap-2">
+              <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+              Tick programado al día
+            </span>
+            <span className="text-emerald-700">
+              Última ejecución:{' '}
+              {new Date(tickHealth.lastTickAt).toLocaleString('es-PE', {
+                timeZone: 'America/Lima',
+              })}{' '}
+              · {tickHealth.runs} {tickHealth.runs === 1 ? 'ejecución' : 'ejecuciones'}
+            </span>
           </div>
-        </div>
-      )}
+        ))}
 
       {/* Métricas principales: esqueletos mientras llegan los datos, tarjetas al terminar. */}
       {!counts && !error && (

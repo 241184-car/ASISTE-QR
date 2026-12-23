@@ -85,8 +85,16 @@ export type AdminSettings = {
   qrWindowSeconds: number
 }
 
+/** Última ejecución registrada del tick programado de asistencia. */
+export type AdminTickHealth = {
+  lastTickAt: string
+  stale: boolean
+  runs: number
+}
+
 export type AdminPageData = {
   rows: AdminRow[]
   nextCursor: string | null
   settings?: AdminSettings | null
+  tickHealth?: AdminTickHealth | null
 }
