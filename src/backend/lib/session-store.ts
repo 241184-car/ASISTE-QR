@@ -9,7 +9,7 @@ import type {
 } from '@/generated/prisma/client'
 import { getPrisma } from '@/backend/lib/db'
 import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
-import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { getAdminFirestore, isFirebaseAdminConfigured } from '@/backend/lib/firebase/admin'
 import { logServerError } from '@/backend/lib/observability'
 import {
   mapAttendance,
@@ -238,6 +238,9 @@ export async function readSessionRecordsByIds(
   }
 
   if (missing.length === 0) return entries
+  // Sin credenciales de Firebase Admin (p. ej. pruebas de integración SQL) no
+  // se intenta el respaldo Firestore: PostgreSQL es la única fuente.
+  if (isPostgresBackendEnabled() && !isFirebaseAdminConfigured()) return entries
   const db = getAdminFirestore()
   for (const group of chunk(missing, 100)) {
     try {

@@ -14,11 +14,13 @@
 Las operaciones privilegiadas (validar QR, registrar asistencia, asignar roles, cerrar sesiones) se ejecutan en **Route Handlers o Server Actions de Next.js** con `firebase-admin`. Es equivalente funcional a Cloud Functions, mantiene la validación en servidor y no exige Blaze.
 
 La preparación bajo demanda puede ejecutarse cuando una persona carga el panel
-docente o solicita un token QR. Eso no es ejecución desatendida: sin una
-solicitud, Next.js no despierta para procesar horarios. Una ejecución
-verdaderamente programada requiere un invocador externo autenticado y un
-despliegue de Next.js disponible. Cloud Scheduler y Cloud Functions no se usan
-en Spark, y este repositorio no configura ni promete un cron externo.
+docente o solicita un token QR. Para la ejecución desatendida, `vercel.json`
+declara un Cron de Vercel que invoca `GET /api/internal/attendance/tick` cada
+10 minutos; exige `CRON_SECRET` en el entorno de Production (Vercel lo envía
+como `Authorization: Bearer <CRON_SECRET>`). Sin ese secreto el endpoint responde
+503 `cron-not-configured` y lo registra en los logs. En planes con frecuencia de
+Cron limitada, un scheduler externo puede llamar al mismo endpoint (GET o POST)
+con el mismo Bearer. Cloud Scheduler y Cloud Functions no se usan en Spark.
 
 ## Cloud Functions
 
@@ -225,10 +227,15 @@ activada y el usuario lo autorice.
 
 ## Tick programado de asistencia
 
-- `POST /api/internal/attendance/tick` exige `Authorization: Bearer <CRON_SECRET>`
-  con comparación en tiempo constante. Sin secreto responde 401/403 sin ejecutar
-  nada; si `CRON_SECRET` falta en el servidor responde 503 `cron-not-configured`
-  y lo deja en los logs.
+- `GET` y `POST /api/internal/attendance/tick` exigen
+  `Authorization: Bearer <CRON_SECRET>` con comparación en tiempo constante.
+  Sin secreto responde 401/403 sin ejecutar nada; si `CRON_SECRET` falta en el
+  servidor responde 503 `cron-not-configured` y lo deja en los logs.
+- `vercel.json` programa el tick cada 10 minutos (`*/10 * * * *`) en
+  `/api/internal/attendance/tick`; Vercel Cron lo llama con `GET` y el header
+  Bearer. Configura `CRON_SECRET` en Vercel Production o el cron recibirá 503.
+  Si el plan limita la frecuencia de Cron, usa un scheduler externo contra el
+  mismo endpoint con el mismo secreto.
 - El tick materializa las sesiones de hoy, avanza las preparadas automáticamente,
   genera ausencias en lotes acotados y guarda `lastTickAt`/contadores de forma
   idempotente. Las sesiones manuales no se cierran solas.

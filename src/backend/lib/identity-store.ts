@@ -2,7 +2,7 @@ import 'server-only'
 import type { DocumentSnapshot } from 'firebase-admin/firestore'
 import { getPrisma } from '@/backend/lib/db'
 import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
-import { getAdminFirestore } from '@/backend/lib/firebase/admin'
+import { getAdminFirestore, isFirebaseAdminConfigured } from '@/backend/lib/firebase/admin'
 import { HttpError } from '@/backend/lib/firebase/server-auth'
 import { logServerError } from '@/backend/lib/observability'
 import { mapAppUser, mapStudent, mapTeacher } from '@/backend/modules/academic/services/mappers'
@@ -295,6 +295,9 @@ export async function readTeacherProfiles(uids: string[]): Promise<Map<string, T
       logServerError('identity-store:teachers', error, { count: unique.length })
     }
   }
+
+  if (missing.length === 0) return result
+  if (isPostgresBackendEnabled() && !isFirebaseAdminConfigured()) return result
 
   const db = getAdminFirestore()
   for (const group of chunk(missing, 100)) {

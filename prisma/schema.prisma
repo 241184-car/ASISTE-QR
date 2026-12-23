@@ -175,6 +175,7 @@ model Enrollment {
 
   activePeriods EnrollmentPeriod[]
 
+  @@unique([courseId, studentId])
   @@index([courseId])
   @@index([studentId])
   @@index([teacherUid])

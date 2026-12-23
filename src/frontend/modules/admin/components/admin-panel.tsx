@@ -23,10 +23,13 @@ import {
 } from 'lucide-react'
 import { useAuth } from '@/frontend/modules/authentication/components/auth-provider'
 import { signOutApp } from '@/frontend/modules/authentication/services/auth-client'
-import { LIMA_DAY_NAMES } from '@/shared/attendance/rules'
 import { ATTENDANCE_DEFAULTS } from '@/shared/constants/attendance'
 import { TEACHER_DEPARTMENTS } from '@/shared/constants/departments'
 import type { AdminPageData, AdminResource, AdminRow } from '@/shared/contracts/admin'
+import {
+  ScheduleCreateForm,
+  ScheduleManager,
+} from '@/frontend/modules/admin/components/schedule-manager'
 import AttendanceReportsPanel from '@/frontend/modules/reports/components/attendance-reports-panel'
 import { QrMonitor } from '@/frontend/modules/attendance/components/qr-monitor'
 
@@ -314,7 +317,7 @@ function AdminForm({
   token,
   onSaved,
 }: {
-  resource: Exclude<AdminResource, 'users'>
+  resource: Exclude<AdminResource, 'users' | 'schedules'>
   data: AdminPageData | null
   token: TokenProvider
   onSaved: () => void
@@ -329,7 +332,6 @@ function AdminForm({
     courses: 'course',
     enrollments: 'enrollment',
     notifications: 'notification',
-    schedules: 'schedule',
     settings: 'settings',
   }[resource]
 
@@ -341,9 +343,6 @@ function AdminForm({
       for (const key of ['presentMinutes', 'lateMinutes', 'qrWindowSeconds']) {
         values[key] = Number(values[key])
       }
-    }
-    if (operation === 'schedule') {
-      values.dayOfWeek = Number(values.dayOfWeek)
     }
     const signature = JSON.stringify(values)
     if (retry.current?.signature !== signature) {
@@ -388,7 +387,6 @@ function AdminForm({
               courses: 'Crear curso',
               enrollments: 'Matricular estudiante',
               notifications: 'Enviar aviso',
-              schedules: 'Crear horario',
               settings: 'Ajustes de asistencia',
             }[resource]
           }
@@ -469,41 +467,6 @@ function AdminForm({
             </Field>
             <Field label="Mensaje">
               <textarea className={field} name="body" required maxLength={2000} rows={3} />
-            </Field>
-          </>
-        )}
-        {resource === 'schedules' && (
-          <>
-            <ReferenceField token={token} resource="courses" label="Curso" name="courseId" />
-            <Field label="Día de la semana (America/Lima)">
-              <select className={field} name="dayOfWeek" defaultValue="1" required>
-                {LIMA_DAY_NAMES.map((name, index) => (
-                  <option key={name} value={index}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Hora de inicio">
-              <input className={field} type="time" name="startTime" required />
-            </Field>
-            <Field label="Hora de fin">
-              <input className={field} type="time" name="endTime" required />
-            </Field>
-            <Field label="Aula">
-              <input className={field} name="classroom" required maxLength={120} />
-            </Field>
-            <Field label="Vigencia desde">
-              <input className={field} type="date" name="validFrom" required />
-            </Field>
-            <Field label="Vigencia hasta (opcional)">
-              <input className={field} type="date" name="validTo" />
-            </Field>
-            <Field label="Estado">
-              <select className={field} name="status" defaultValue="activo" required>
-                <option value="activo">Activo</option>
-                <option value="inactivo">Inactivo</option>
-              </select>
             </Field>
           </>
         )}
@@ -631,310 +594,6 @@ function RegenerateEnrollmentCodeForm({
   )
 }
 
-function ScheduleEditForm({
-  token,
-  row,
-  onDone,
-  onCancel,
-}: {
-  token: TokenProvider
-  row: AdminRow
-  onDone: (message: string) => void
-  onCancel: () => void
-}) {
-  const schedule = row.schedule
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState('')
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!schedule) return
-    const values: Record<string, unknown> = Object.fromEntries(new FormData(event.currentTarget))
-    setPending(true)
-    setError('')
-    try {
-      const result = await request<{ message: string }>(token, '', {
-        operation: 'update-schedule',
-        scheduleId: row.id,
-        courseId: schedule.courseId,
-        dayOfWeek: Number(values.dayOfWeek),
-        startTime: values.startTime,
-        endTime: values.endTime,
-        classroom: values.classroom,
-        validFrom: values.validFrom,
-        validTo: values.validTo,
-        status: values.status,
-      })
-      onDone(result.message)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'No se pudo actualizar el horario.')
-    } finally {
-      setPending(false)
-    }
-  }
-
-  if (!schedule) return null
-  return (
-    <form
-      onSubmit={submit}
-      method="post"
-      className="mt-4 grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4"
-    >
-      <fieldset disabled={pending} className="contents">
-        <Field label="Día de la semana">
-          <select className={field} name="dayOfWeek" defaultValue={String(schedule.dayOfWeek)}>
-            {LIMA_DAY_NAMES.map((name, index) => (
-              <option key={name} value={index}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Hora de inicio">
-          <input
-            className={field}
-            type="time"
-            name="startTime"
-            required
-            defaultValue={schedule.startTime.slice(0, 5)}
-          />
-        </Field>
-        <Field label="Hora de fin">
-          <input
-            className={field}
-            type="time"
-            name="endTime"
-            required
-            defaultValue={schedule.endTime.slice(0, 5)}
-          />
-        </Field>
-        <Field label="Aula">
-          <input
-            className={field}
-            name="classroom"
-            required
-            maxLength={120}
-            defaultValue={schedule.classroom}
-          />
-        </Field>
-        <Field label="Vigencia desde">
-          <input
-            className={field}
-            type="date"
-            name="validFrom"
-            required
-            defaultValue={schedule.validFrom}
-          />
-        </Field>
-        <Field label="Vigencia hasta">
-          <input
-            className={field}
-            type="date"
-            name="validTo"
-            defaultValue={schedule.validTo ?? ''}
-          />
-        </Field>
-        <Field label="Estado">
-          <select className={field} name="status" defaultValue={row.status ?? 'activo'}>
-            <option value="activo">Activo</option>
-            <option value="inactivo">Inactivo</option>
-          </select>
-        </Field>
-        <div className="flex flex-wrap items-end gap-2 lg:col-span-2">
-          <button className={button} type="submit">
-            {pending ? 'Guardando…' : 'Guardar cambios'}
-          </button>
-          <button type="button" className={secondaryButton} onClick={onCancel}>
-            Cancelar
-          </button>
-        </div>
-      </fieldset>
-      {error && (
-        <p role="alert" className="text-sm font-semibold text-red-700 sm:col-span-2 lg:col-span-4">
-          {error}
-        </p>
-      )}
-    </form>
-  )
-}
-
-function ScheduleRow({
-  token,
-  row,
-  onSaved,
-}: {
-  token: TokenProvider
-  row: AdminRow
-  onSaved: () => void
-}) {
-  const schedule = row.schedule
-  const [pending, setPending] = useState(false)
-  const [editing, setEditing] = useState(false)
-  const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null)
-
-  async function changeStatus() {
-    const status = row.status === 'activo' ? 'inactivo' : 'activo'
-    setPending(true)
-    setFeedback(null)
-    try {
-      const result = await request<{ message: string }>(token, '', {
-        operation: 'schedule-status',
-        scheduleId: row.id,
-        status,
-      })
-      setFeedback({ message: result.message, error: false })
-      onSaved()
-    } catch (reason) {
-      setFeedback({
-        message: reason instanceof Error ? reason.message : 'No se pudo cambiar el estado.',
-        error: true,
-      })
-    } finally {
-      setPending(false)
-    }
-  }
-
-  async function remove() {
-    if (!window.confirm('¿Eliminar este horario? Esta acción no se puede deshacer.')) return
-    setPending(true)
-    setFeedback(null)
-    try {
-      const result = await request<{ message: string }>(token, '', {
-        operation: 'delete-schedule',
-        scheduleId: row.id,
-      })
-      setFeedback({ message: result.message, error: false })
-      onSaved()
-    } catch (reason) {
-      setFeedback({
-        message: reason instanceof Error ? reason.message : 'No se pudo eliminar el horario.',
-        error: true,
-      })
-    } finally {
-      setPending(false)
-    }
-  }
-
-  const dayName = schedule
-    ? (LIMA_DAY_NAMES[schedule.dayOfWeek] ?? String(schedule.dayOfWeek))
-    : 'Día inválido'
-  const timeRange = schedule ? schedule.startTime + '–' + schedule.endTime : row.title
-
-  return (
-    <div className="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4 transition hover:border-blue-100 hover:bg-white">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="font-bold text-[#102A43]">
-            <span className="capitalize">{dayName}</span> · {timeRange}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">{row.detail}</p>
-          <p className="mt-1 font-mono text-[11px] text-slate-400">{row.id}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge status={row.status === 'activo' ? 'activo' : 'inactivo'} />
-          <button
-            type="button"
-            disabled={pending}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1769AA] transition hover:border-blue-200 hover:bg-blue-50 disabled:opacity-60"
-            onClick={() => setEditing((value) => !value)}
-          >
-            {editing ? 'Cerrar edición' : 'Editar'}
-          </button>
-          <button
-            type="button"
-            disabled={pending}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1769AA] transition hover:border-blue-200 hover:bg-blue-50 disabled:opacity-60"
-            onClick={() => void changeStatus()}
-          >
-            {row.status === 'activo' ? 'Desactivar' : 'Activar'}
-          </button>
-          <button
-            type="button"
-            disabled={pending}
-            className="rounded-lg border border-red-200 bg-red-50/50 px-2.5 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-60"
-            onClick={() => void remove()}
-          >
-            Eliminar
-          </button>
-        </div>
-      </div>
-      {feedback && (
-        <p
-          role={feedback.error ? 'alert' : 'status'}
-          className={
-            'mt-2 text-sm font-semibold ' + (feedback.error ? 'text-red-700' : 'text-emerald-700')
-          }
-        >
-          {feedback.message}
-        </p>
-      )}
-      {editing && (
-        <ScheduleEditForm
-          token={token}
-          row={row}
-          onCancel={() => setEditing(false)}
-          onDone={(message) => {
-            setEditing(false)
-            setFeedback({ message, error: false })
-            onSaved()
-          }}
-        />
-      )}
-    </div>
-  )
-}
-
-function ScheduleManager({
-  token,
-  rows,
-  onSaved,
-}: {
-  token: TokenProvider
-  rows: AdminRow[]
-  onSaved: () => void
-}) {
-  const groups = new Map<string, AdminRow[]>()
-  for (const row of rows) {
-    const courseId = row.schedule?.courseId ?? 'Sin curso'
-    const current = groups.get(courseId) ?? []
-    current.push(row)
-    groups.set(courseId, current)
-  }
-  const sortedGroups = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))
-
-  return (
-    <section className={card} aria-label="Horarios">
-      <div className="mb-5 flex items-center gap-3 border-b border-slate-100 pb-4">
-        <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-blue-50 text-[#1769AA]">
-          <Clock className="size-5" aria-hidden="true" />
-        </span>
-        <div>
-          <h2 className={cardTitle}>Horarios programados</h2>
-          <p className="text-sm text-slate-500">Agrupados por curso y ordenados por día.</p>
-        </div>
-      </div>
-      {rows.length === 0 ? (
-        <p className="text-sm text-slate-600">No hay horarios registrados.</p>
-      ) : (
-        <div className="space-y-5">
-          {sortedGroups.map(([courseId, items]) => (
-            <div key={courseId}>
-              <h3 className="mb-2 text-sm font-extrabold text-[#102A43]">
-                Curso: <span className="font-mono">{courseId}</span>
-              </h3>
-              <div className="space-y-2.5">
-                {items.map((row) => (
-                  <ScheduleRow key={row.id} token={token} row={row} onSaved={onSaved} />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  )
-}
-
 function AdminSection({ resource, token }: { resource: AdminResource; token: TokenProvider }) {
   const [data, setData] = useState<AdminPageData | null>(null)
   const [cursor, setCursor] = useState<string>()
@@ -1006,7 +665,18 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
         </div>
       )}
       {data && resource === 'schedules' && (
-        <ScheduleManager token={token} rows={data.rows} onSaved={reset} />
+        <ScheduleManager
+          token={token}
+          rows={data.rows}
+          cursor={cursor}
+          nextCursor={data.nextCursor}
+          onNavigate={(nextCursor) => {
+            setError('')
+            setCursor(nextCursor)
+            setData(null)
+          }}
+          onSaved={reset}
+        />
       )}
       {data && resource !== 'settings' && resource !== 'schedules' && (
         <section className={card} aria-label={sectionMeta.title}>
@@ -1109,9 +779,11 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
           </div>
         </section>
       )}
-      {resource !== 'users' && (
+      {resource === 'schedules' ? (
+        <ScheduleCreateForm token={token} onSaved={reset} />
+      ) : resource !== 'users' ? (
         <AdminForm resource={resource} data={data} token={token} onSaved={reset} />
-      )}
+      ) : null}
       {resource === 'courses' && <RegenerateEnrollmentCodeForm token={token} onSaved={reset} />}
     </div>
   )

@@ -244,3 +244,24 @@ pnpm build
 
 Mientras las rutas sigan usando Firestore, las pruebas existentes
 (`pnpm test:rules`, paneles y QR) deben seguir pasando sin cambios.
+
+### Pruebas de integración contra PostgreSQL real
+
+`pnpm test:integration` ejecuta `tests/integration/attendance-postgres.test.mjs`
+contra una base PostgreSQL desechable (no usa emuladores de Firestore). Define
+`TEST_DATABASE_URL` (o `DATABASE_URL`) apuntando a una base de prueba, sincroniza
+el esquema con `pnpm db:push` y ejecuta:
+
+```bash
+pnpm prisma db push --url "$TEST_DATABASE_URL"
+TEST_DATABASE_URL="postgresql://..." pnpm test:integration
+```
+
+Usa `--url` explícito porque `prisma7.config.ts` prioriza `.env.local` en desarrollo
+y `pnpm db:push` podría apuntar a esa base aunque exportes otra variable.
+
+La prueba valida las restricciones `UNIQUE` de `attendance` y `enrollments`,
+la matrícula transaccional idempotente y una ejecución real de
+`runAttendanceTick` (sesiones, ausencias, `lastTickAt`, contadores y repetición
+sin duplicados). Si no hay URL de base de datos definida, la prueba se marca
+como omitida. No la apuntes a la base de producción de Neon.

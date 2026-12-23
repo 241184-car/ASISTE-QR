@@ -24,6 +24,18 @@ export type AdminSchedule = {
   validTo: string | null
 }
 
+/**
+ * Metadatos legibles del curso asociado a una fila administrativa. Permite
+ * mostrar código, nombre y docente sin exponer identificadores técnicos.
+ */
+export type AdminRowCourse = {
+  id: string
+  code: string
+  name: string
+  teacherUid: string
+  teacherName?: string
+}
+
 export type AdminRow = {
   id: string
   title: string
@@ -32,6 +44,7 @@ export type AdminRow = {
   role?: string
   code?: string
   schedule?: AdminSchedule
+  course?: AdminRowCourse
 }
 
 export type AdminSettings = {

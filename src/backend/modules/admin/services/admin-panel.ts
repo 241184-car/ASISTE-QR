@@ -1,15 +1,23 @@
 import 'server-only'
 import { FieldPath, FieldValue } from 'firebase-admin/firestore'
+import { getPrisma } from '@/backend/lib/db'
 import { getAdminAuth, getAdminFirestore } from '@/backend/lib/firebase/admin'
 import { isPostgresBackendEnabled } from '@/backend/lib/data-backend'
+import { logServerError } from '@/backend/lib/observability'
 import {
   listStudentsPage,
   listTeachersPage,
   listUsersPage,
   readAppUser,
+  readTeacherProfiles,
   requireActiveAccount,
 } from '@/backend/lib/identity-store'
-import { listCoursesPage, listEnrollmentsPage } from '@/backend/lib/academic-store'
+import {
+  listCoursesPage,
+  listEnrollmentsPage,
+  readCoursesByIds,
+} from '@/backend/lib/academic-store'
+import { fromSqlSchedule } from '@/backend/lib/schedule-store'
 import { listNotificationsPage, readAttendanceSettingsDocument } from '@/backend/lib/session-store'
 import { saveAcademicProfileSql } from '@/backend/modules/identity/services/accounts-sql'
 import {
@@ -54,7 +62,13 @@ import {
 import { assertIdPart } from '@/shared/models/ids'
 import { isAccountStatus } from '@/shared/models/academic'
 import { normalizeText } from '@/shared/text/utf8'
-import type { AdminPageData, AdminResource, AdminRow } from '@/shared/contracts/admin'
+import type {
+  AdminPageData,
+  AdminResource,
+  AdminRow,
+  AdminRowCourse,
+  AdminSchedule,
+} from '@/shared/contracts/admin'
 
 export async function verifyPanelAdministrator(request: Request): Promise<ServerActor> {
   const actor = await verifyRequestActor(request, { checkRevoked: true })
@@ -134,37 +148,87 @@ const rowMappers: Record<Exclude<AdminResource, 'settings'>, RowMapper> = {
   },
   schedules(id, data) {
     const schedule = mapSchedule(id, data)
-    return (
-      schedule && {
-        id,
-        title:
-          schedule.courseId +
-          ' · ' +
-          (LIMA_DAY_NAMES[schedule.dayOfWeek] ?? String(schedule.dayOfWeek)) +
-          ' ' +
-          schedule.startTime +
-          '–' +
-          schedule.endTime,
-        detail:
-          'Aula: ' +
-          (schedule.classroom || 'Sin aula') +
-          ' · Vigencia: ' +
-          schedule.validFrom +
-          ' a ' +
-          (schedule.validTo ?? 'indefinida'),
-        status: schedule.status,
-        schedule: {
-          courseId: schedule.courseId,
-          dayOfWeek: schedule.dayOfWeek,
-          startTime: schedule.startTime,
-          endTime: schedule.endTime,
-          classroom: schedule.classroom,
-          validFrom: schedule.validFrom,
-          validTo: schedule.validTo,
-        },
-      }
-    )
+    return schedule ? scheduleAdminRow(id, schedule) : null
   },
+}
+
+function scheduleAdminRow(id: string, schedule: AdminSchedule & { status: string }): AdminRow {
+  return {
+    id,
+    title:
+      schedule.courseId +
+      ' · ' +
+      (LIMA_DAY_NAMES[schedule.dayOfWeek] ?? String(schedule.dayOfWeek)) +
+      ' ' +
+      schedule.startTime +
+      '–' +
+      schedule.endTime,
+    detail:
+      'Aula: ' +
+      (schedule.classroom || 'Sin aula') +
+      ' · Vigencia: ' +
+      schedule.validFrom +
+      ' a ' +
+      (schedule.validTo ?? 'indefinida'),
+    status: schedule.status,
+    schedule: {
+      courseId: schedule.courseId,
+      dayOfWeek: schedule.dayOfWeek,
+      startTime: schedule.startTime,
+      endTime: schedule.endTime,
+      classroom: schedule.classroom,
+      validFrom: schedule.validFrom,
+      validTo: schedule.validTo,
+    },
+  }
+}
+
+async function loadCourseMeta(courseIds: string[]): Promise<Map<string, AdminRowCourse>> {
+  const unique = [...new Set(courseIds)]
+  const result = new Map<string, AdminRowCourse>()
+  if (unique.length === 0) return result
+
+  try {
+    const courses = await readCoursesByIds(unique)
+    const teacherUids = [...new Set([...courses.values()].map((course) => course.teacherUid))]
+    const teachers = await readTeacherProfiles(teacherUids)
+    for (const [id, course] of courses) {
+      const teacher = teachers.get(course.teacherUid)
+      const teacherName = teacher ? normalizeText(teacher.fullName) || teacher.fullName : undefined
+      result.set(id, {
+        id,
+        code: course.code,
+        name: course.name,
+        teacherUid: course.teacherUid,
+        ...(teacherName && { teacherName }),
+      })
+    }
+  } catch (error) {
+    // Los metadatos de curso son aditivos: un fallo de lectura no debe impedir
+    // listar los registros administrativos.
+    logServerError('admin-panel:course-meta', error, { count: unique.length })
+  }
+  return result
+}
+
+async function attachCourseMeta(resource: AdminResource, rows: AdminRow[]): Promise<AdminRow[]> {
+  if (resource === 'courses') {
+    const meta = await loadCourseMeta(rows.map((row) => row.id))
+    return rows.map((row) => {
+      const course = meta.get(row.id)
+      return course ? { ...row, course } : row
+    })
+  }
+  if (resource === 'schedules') {
+    const meta = await loadCourseMeta(
+      rows.flatMap((row) => (row.schedule ? [row.schedule.courseId] : [])),
+    )
+    return rows.map((row) => {
+      const course = row.schedule ? meta.get(row.schedule.courseId) : undefined
+      return course ? { ...row, course } : row
+    })
+  }
+  return rows
 }
 
 const PAGE_SIZE = 25
@@ -175,7 +239,6 @@ export async function readAdminPage(
   cursor?: string,
 ): Promise<AdminPageData> {
   requireRoles(actor, ['administrador'])
-  const db = getAdminFirestore()
   if (resource === 'settings') {
     const snapshot = await readAttendanceSettingsDocument()
     return {
@@ -184,12 +247,6 @@ export async function readAdminPage(
       settings: snapshot.exists && snapshot.data ? mapAttendanceSettings(snapshot.data) : null,
     }
   }
-
-  let query = db
-    .collection(COLLECTIONS[resource])
-    .orderBy(FieldPath.documentId())
-    .limit(PAGE_SIZE + 1)
-  if (cursor) query = query.startAfter(cursor)
 
   if (isPostgresBackendEnabled() && resource === 'users') {
     const page = await listUsersPage(cursor, PAGE_SIZE)
@@ -230,14 +287,15 @@ export async function readAdminPage(
   }
   if (isPostgresBackendEnabled() && resource === 'courses') {
     const page = await listCoursesPage(cursor, PAGE_SIZE)
+    const rows: AdminRow[] = page.items.map((course) => ({
+      id: course.id,
+      title: course.code + ' · ' + course.name,
+      detail: course.period + ' · Docente: ' + course.teacherUid,
+      status: course.status,
+      code: course.enrollmentCode || undefined,
+    }))
     return {
-      rows: page.items.map((course) => ({
-        id: course.id,
-        title: course.code + ' · ' + course.name,
-        detail: course.period + ' · Docente: ' + course.teacherUid,
-        status: course.status,
-        code: course.enrollmentCode || undefined,
-      })),
+      rows: await attachCourseMeta(resource, rows),
       nextCursor: page.nextCursor,
     }
   }
@@ -265,14 +323,38 @@ export async function readAdminPage(
       nextCursor: page.nextCursor,
     }
   }
+  if (isPostgresBackendEnabled() && resource === 'schedules') {
+    const prisma = getPrisma()
+    const rows = await prisma.schedule.findMany({
+      where: cursor ? { id: { gt: cursor } } : undefined,
+      orderBy: { id: 'asc' },
+      take: PAGE_SIZE + 1,
+    })
+    const page = rows.slice(0, PAGE_SIZE)
+    const items = page.flatMap((row) => {
+      const schedule = fromSqlSchedule(row)
+      return schedule ? [scheduleAdminRow(schedule.id, schedule)] : []
+    })
+    return {
+      rows: await attachCourseMeta(resource, items),
+      nextCursor: rows.length > PAGE_SIZE ? page.at(-1)!.id : null,
+    }
+  }
 
+  const db = getAdminFirestore()
+  let query = db
+    .collection(COLLECTIONS[resource])
+    .orderBy(FieldPath.documentId())
+    .limit(PAGE_SIZE + 1)
+  if (cursor) query = query.startAfter(cursor)
   const snapshot = await query.get()
   const page = snapshot.docs.slice(0, PAGE_SIZE)
+  const rows = page.flatMap((document) => {
+    const row = rowMappers[resource](document.id, document.data())
+    return row ? [row] : []
+  })
   return {
-    rows: page.flatMap((document) => {
-      const row = rowMappers[resource](document.id, document.data())
-      return row ? [row] : []
-    }),
+    rows: await attachCourseMeta(resource, rows),
     nextCursor: snapshot.docs.length > PAGE_SIZE ? page.at(-1)!.id : null,
   }
 }

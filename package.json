@@ -25,7 +25,8 @@
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
     "db:migrate-firestore": "node --conditions=react-server --import ./scripts/register-alias.mjs scripts/migrate-firestore-to-postgres.mjs",
-    "verify": "pnpm typecheck && pnpm test"
+    "verify": "pnpm typecheck && pnpm test",
+    "test:integration": "node --conditions=react-server --import ./scripts/register-alias.mjs --test tests/integration/attendance-postgres.test.mjs"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
