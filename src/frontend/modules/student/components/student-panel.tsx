@@ -119,6 +119,11 @@ export default function StudentPanel({ token }: { token: TokenProvider }) {
     void load('initial')
   }, [load])
 
+  // Al abrir Notificaciones se refresca la bandeja para mostrar avisos recién enviados.
+  useEffect(() => {
+    if (section === 'notificaciones') void load('refresh')
+  }, [section, load])
+
   function navigate(next: StudentSection) {
     setSection(next)
     setMenuOpen(false)

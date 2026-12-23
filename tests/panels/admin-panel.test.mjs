@@ -214,6 +214,20 @@ test('guarda avisos y ajustes con validación del servidor', async () => {
   assert.equal((await call(admin, '', settings)).status, 200)
   const result = await call(admin, 'resource=settings')
   assert.equal(result.body.settings.presentMinutes, 12)
+
+  const studentPanel = await fetch(base + '/api/student/panel', {
+    headers: { Authorization: 'Bearer ' + student.token },
+  })
+  assert.equal(studentPanel.status, 200)
+  const snapshot = await studentPanel.json()
+  assert.ok(
+    snapshot.notifications.some(
+      (notification) =>
+        notification.title === 'Anuncio' &&
+        notification.body === 'Mensaje de ensayo' &&
+        notification.read === false,
+    ),
+  )
 })
 
 test('reconcilia el rol cuando el perfil administrativo cambia en Firestore', async () => {
