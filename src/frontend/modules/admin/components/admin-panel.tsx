@@ -102,6 +102,8 @@ const button =
   'inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#1769AA] to-[#0f5a94] px-5 py-2.5 text-sm font-bold text-white shadow-[0_12px_24px_-12px_rgba(23,105,170,0.8)] transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 disabled:cursor-wait disabled:opacity-60'
 const secondaryButton =
   'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60'
+const rowActionButton =
+  'inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1769AA] transition hover:border-blue-200 hover:bg-blue-50 disabled:opacity-60'
 const card =
   'rounded-3xl border border-slate-200/80 bg-white p-5 shadow-[0_18px_45px_-30px_rgba(15,42,67,0.35)] sm:p-6'
 const cardTitle = 'text-base font-extrabold text-[#102A43] sm:text-lg'
@@ -232,6 +234,79 @@ function TeacherStatusActions({
   )
 }
 
+function RowActionButton({
+  onClick,
+  disabled,
+  children,
+}: {
+  onClick: () => void
+  disabled?: boolean
+  children: ReactNode
+}) {
+  return (
+    <button type="button" disabled={disabled} className={rowActionButton} onClick={onClick}>
+      {children}
+    </button>
+  )
+}
+
+function CourseRegenerateAction({
+  token,
+  row,
+  onSaved,
+}: {
+  token: TokenProvider
+  row: AdminRow
+  onSaved: () => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null)
+
+  async function run() {
+    setPending(true)
+    setFeedback(null)
+    try {
+      const result = await request<{ message: string }>(token, '', {
+        operation: 'regenerate-code',
+        courseId: row.id,
+      })
+      setFeedback({ message: result.message, error: false })
+      onSaved()
+    } catch (reason) {
+      setFeedback({
+        message: reason instanceof Error ? reason.message : 'No se pudo regenerar el código.',
+        error: true,
+      })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        disabled={pending}
+        className={rowActionButton}
+        title="Genera un código nuevo y deja de aceptar el anterior"
+        onClick={() => void run()}
+      >
+        {pending ? 'Regenerando…' : 'Regenerar código'}
+      </button>
+      {feedback && (
+        <span
+          role={feedback.error ? 'alert' : 'status'}
+          className={
+            'text-xs font-semibold ' + (feedback.error ? 'text-red-700' : 'text-emerald-700')
+          }
+        >
+          {feedback.message}
+        </span>
+      )}
+    </div>
+  )
+}
+
 function CopyValueButton({
   value,
   label,
@@ -269,11 +344,13 @@ function ReferenceField({
   resource,
   label,
   name,
+  defaultValue,
 }: {
   token: TokenProvider
   resource: AdminResource
   label: string
   name: string
+  defaultValue?: string
 }) {
   const listId = useId()
   const [rows, setRows] = useState<AdminRow[]>([])
@@ -301,6 +378,7 @@ function ReferenceField({
           name={name}
           list={listId}
           placeholder="Identificador"
+          defaultValue={defaultValue}
           required
           maxLength={128}
         />
@@ -336,11 +414,13 @@ function AdminForm({
   data,
   token,
   onSaved,
+  preset,
 }: {
   resource: Exclude<AdminResource, 'users' | 'schedules'>
   data: AdminPageData | null
   token: TokenProvider
   onSaved: () => void
+  preset?: Record<string, string>
 }) {
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null)
@@ -420,13 +500,20 @@ function AdminForm({
               resource="users"
               label="Cuenta de aplicación"
               name="uid"
+              defaultValue={preset?.uid}
             />
             <Field label="Código institucional">
-              <input className={field} name="code" required maxLength={40} />
+              <input
+                className={field}
+                name="code"
+                required
+                maxLength={40}
+                defaultValue={preset?.code}
+              />
             </Field>
             <Field label={resource === 'teachers' ? 'Departamento' : 'Programa'}>
               {resource === 'teachers' ? (
-                <select className={field} name="area" required defaultValue="">
+                <select className={field} name="area" required defaultValue={preset?.area ?? ''}>
                   <option value="" disabled>
                     Selecciona un departamento
                   </option>
@@ -437,7 +524,13 @@ function AdminForm({
                   ))}
                 </select>
               ) : (
-                <input className={field} name="area" required maxLength={120} />
+                <input
+                  className={field}
+                  name="area"
+                  required
+                  maxLength={120}
+                  defaultValue={preset?.area}
+                />
               )}
             </Field>
           </>
@@ -475,18 +568,49 @@ function AdminForm({
         )}
         {resource === 'enrollments' && (
           <>
-            <ReferenceField token={token} resource="courses" label="Curso" name="courseId" />
-            <ReferenceField token={token} resource="students" label="Estudiante" name="studentId" />
+            <ReferenceField
+              token={token}
+              resource="courses"
+              label="Curso"
+              name="courseId"
+              defaultValue={preset?.courseId}
+            />
+            <ReferenceField
+              token={token}
+              resource="students"
+              label="Estudiante"
+              name="studentId"
+              defaultValue={preset?.studentId}
+            />
           </>
         )}
         {resource === 'notifications' && (
           <>
-            <ReferenceField token={token} resource="users" label="Destinatario" name="userUid" />
+            <ReferenceField
+              token={token}
+              resource="users"
+              label="Destinatario"
+              name="userUid"
+              defaultValue={preset?.userUid}
+            />
             <Field label="Título">
-              <input className={field} name="title" required maxLength={120} />
+              <input
+                className={field}
+                name="title"
+                required
+                maxLength={120}
+                defaultValue={preset?.title}
+              />
             </Field>
             <Field label="Mensaje">
-              <textarea className={field} name="body" required maxLength={2000} rows={3} />
+              <textarea
+                className={field}
+                name="body"
+                required
+                maxLength={2000}
+                rows={3}
+                defaultValue={preset?.body}
+              />
             </Field>
           </>
         )}
@@ -617,12 +741,12 @@ function RegenerateEnrollmentCodeForm({
 type TableResource = Exclude<AdminResource, 'schedules' | 'settings'>
 
 const TABLE_COLUMNS: Record<TableResource, string[]> = {
-  users: ['Usuario', 'Correo', 'Rol', 'Estado'],
+  users: ['Usuario', 'Correo', 'Rol', 'Estado', 'Acciones'],
   teachers: ['Docente', 'Código', 'Departamento', 'Estado', 'Acciones'],
-  students: ['Estudiante', 'Código', 'Programa', 'Estado'],
-  courses: ['Curso', 'Periodo', 'Docente', 'Código de matrícula', 'Estado'],
-  enrollments: ['Estudiante', 'Curso', 'Estado'],
-  notifications: ['Aviso', 'Destinatario', 'Estado'],
+  students: ['Estudiante', 'Código', 'Programa', 'Estado', 'Acciones'],
+  courses: ['Curso', 'Periodo', 'Docente', 'Código de matrícula', 'Estado', 'Acciones'],
+  enrollments: ['Estudiante', 'Curso', 'Estado', 'Acciones'],
+  notifications: ['Aviso', 'Destinatario', 'Estado', 'Acciones'],
 }
 
 function isTableResource(resource: AdminResource): resource is TableResource {
@@ -685,11 +809,15 @@ function AdminRowCells({
   row,
   token,
   onSaved,
+  onNavigate,
+  onEditProfile,
 }: {
   resource: TableResource
   row: AdminRow
   token: TokenProvider
   onSaved: () => void
+  onNavigate: (section: AdminSectionKey, preset?: Record<string, string>) => void
+  onEditProfile: (row: AdminRow) => void
 }) {
   const nameCell = 'px-4 py-4 align-top font-normal'
   const secondaryText = 'mt-0.5 block text-xs font-normal text-slate-500'
@@ -714,6 +842,11 @@ function AdminRowCells({
           )}
         </td>
         <StatusCell status={row.status} />
+        <td className="px-4 py-4 align-top">
+          <RowActionButton onClick={() => onNavigate('notifications', { userUid: row.id })}>
+            Enviar aviso
+          </RowActionButton>
+        </td>
       </>
     )
   }
@@ -740,7 +873,10 @@ function AdminRowCells({
         </td>
         <StatusCell status={row.status ?? teacher?.status} />
         <td className="px-4 py-4 align-top">
-          <TeacherStatusActions token={token} row={row} onSaved={onSaved} />
+          <div className="flex flex-wrap items-start gap-1.5">
+            <RowActionButton onClick={() => onEditProfile(row)}>Editar</RowActionButton>
+            <TeacherStatusActions token={token} row={row} onSaved={onSaved} />
+          </div>
         </td>
       </>
     )
@@ -767,6 +903,14 @@ function AdminRowCells({
           {orDash(student?.program || detail.secondary)}
         </td>
         <StatusCell status={row.status ?? student?.status} />
+        <td className="px-4 py-4 align-top">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <RowActionButton onClick={() => onEditProfile(row)}>Editar</RowActionButton>
+            <RowActionButton onClick={() => onNavigate('enrollments', { studentId: row.id })}>
+              Matricular
+            </RowActionButton>
+          </div>
+        </td>
       </>
     )
   }
@@ -798,6 +942,9 @@ function AdminRowCells({
           )}
         </td>
         <StatusCell status={row.status} />
+        <td className="px-4 py-4 align-top">
+          <CourseRegenerateAction token={token} row={row} onSaved={onSaved} />
+        </td>
       </>
     )
   }
@@ -807,6 +954,7 @@ function AdminRowCells({
     const course = row.course
     const studentFallback = row.title.replace(/^Estudiante:\s*/, '')
     const courseFallback = row.detail.replace(/^Curso:\s*/, '')
+    const studentId = student?.id || studentFallback.trim()
     const courseTitle = course ? `${course.code} · ${course.name}` : courseFallback
     return (
       <>
@@ -828,12 +976,21 @@ function AdminRowCells({
           )}
         </td>
         <StatusCell status={row.status} />
+        <td className="px-4 py-4 align-top">
+          <RowActionButton
+            disabled={!studentId}
+            onClick={() => onNavigate('notifications', { userUid: studentId })}
+          >
+            Enviar aviso
+          </RowActionButton>
+        </td>
       </>
     )
   }
 
   const recipient = row.recipient
   const body = notificationBody(row.detail)
+  const recipientId = recipient?.id || notificationRecipientFallback(row.detail)
   const recipientName = recipient?.fullName || notificationRecipientFallback(row.detail)
   return (
     <>
@@ -851,15 +1008,38 @@ function AdminRowCells({
         )}
       </td>
       <StatusCell status={row.status} />
+      <td className="px-4 py-4 align-top">
+        <RowActionButton
+          disabled={!recipientId}
+          onClick={() => onNavigate('notifications', { userUid: recipientId })}
+        >
+          Enviar aviso
+        </RowActionButton>
+      </td>
     </>
   )
 }
 
-function AdminSection({ resource, token }: { resource: AdminResource; token: TokenProvider }) {
+function AdminSection({
+  resource,
+  token,
+  onNavigate,
+  preset,
+}: {
+  resource: AdminResource
+  token: TokenProvider
+  onNavigate: (section: AdminSectionKey, preset?: Record<string, string>) => void
+  preset?: Record<string, string>
+}) {
   const [data, setData] = useState<AdminPageData | null>(null)
   const [cursor, setCursor] = useState<string>()
   const [reload, setReload] = useState(0)
   const [error, setError] = useState('')
+  const [formState, setFormState] = useState<{
+    nonce: number
+    preset?: Record<string, string>
+  }>({ nonce: 0, preset })
+  const formRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let current = true
@@ -882,6 +1062,29 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
     setError('')
     setCursor(undefined)
     setReload((value) => value + 1)
+  }
+
+  function editProfile(row: AdminRow) {
+    const detail = splitDetail(row.detail)
+    let fields: Record<string, string>
+    if (resource === 'teachers') {
+      const department = displayTeacherDepartment(row.teacher?.department) || detail.secondary
+      fields = {
+        uid: row.id,
+        code: row.teacher?.code || detail.primary,
+        area: (TEACHER_DEPARTMENTS as readonly string[]).includes(department) ? department : '',
+      }
+    } else {
+      fields = {
+        uid: row.id,
+        code: row.student?.code || detail.primary,
+        area: row.student?.program || detail.secondary,
+      }
+    }
+    setFormState((current) => ({ nonce: current.nonce + 1, preset: fields }))
+    window.requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
   }
 
   const sectionMeta = sections[resource]
@@ -978,7 +1181,14 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                 <tbody className="divide-y divide-slate-100">
                   {data.rows.map((row) => (
                     <tr key={row.id} className="align-top transition hover:bg-blue-50/30">
-                      <AdminRowCells resource={resource} row={row} token={token} onSaved={reset} />
+                      <AdminRowCells
+                        resource={resource}
+                        row={row}
+                        token={token}
+                        onSaved={reset}
+                        onNavigate={onNavigate}
+                        onEditProfile={editProfile}
+                      />
                     </tr>
                   ))}
                 </tbody>
@@ -1018,7 +1228,16 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
       {resource === 'schedules' ? (
         <ScheduleCreateForm token={token} onSaved={reset} />
       ) : resource !== 'users' ? (
-        <AdminForm resource={resource} data={data} token={token} onSaved={reset} />
+        <div ref={formRef}>
+          <AdminForm
+            key={formState.nonce}
+            resource={resource}
+            data={data}
+            token={token}
+            onSaved={reset}
+            preset={formState.preset}
+          />
+        </div>
       ) : null}
       {resource === 'courses' && <RegenerateEnrollmentCodeForm token={token} onSaved={reset} />}
     </div>
@@ -1420,7 +1639,16 @@ function OverviewSection({
 export default function AdminPanel({ token }: { token: TokenProvider }) {
   const { profile } = useAuth()
   const [section, setSection] = useState<AdminSectionKey>('overview')
+  const [navigation, setNavigation] = useState<{
+    seq: number
+    preset?: Record<string, string>
+  }>({ seq: 0 })
   const activeMeta = adminSections[section]
+
+  function navigate(target: AdminSectionKey, preset?: Record<string, string>) {
+    setSection(target)
+    setNavigation((current) => ({ seq: current.seq + 1, preset }))
+  }
   const ActiveIcon = activeMeta.icon
   const adminName = profile?.fullName ?? 'Administrador'
   const initials =
@@ -1477,7 +1705,7 @@ export default function AdminPanel({ token }: { token: TokenProvider }) {
                           ? 'bg-gradient-to-r from-[#1769AA] to-[#1e7bc4] text-white shadow-lg shadow-blue-950/30'
                           : 'text-blue-100/75 hover:bg-white/10 hover:text-white')
                       }
-                      onClick={() => setSection(key)}
+                      onClick={() => navigate(key)}
                     >
                       <Icon className="size-4 shrink-0" aria-hidden="true" />
                       <span className="whitespace-nowrap">{adminSections[key].title}</span>
@@ -1564,14 +1792,20 @@ export default function AdminPanel({ token }: { token: TokenProvider }) {
             <OverviewSection
               token={token}
               adminName={adminName}
-              onNavigate={(target) => setSection(target)}
+              onNavigate={(target) => navigate(target)}
             />
           ) : section === 'reports' ? (
             <AttendanceReportsPanel token={token} administrative />
           ) : section === 'monitor' ? (
             <QrMonitor token={token} />
           ) : (
-            <AdminSection key={section} resource={section} token={token} />
+            <AdminSection
+              key={`${section}-${navigation.seq}`}
+              resource={section}
+              token={token}
+              preset={navigation.preset}
+              onNavigate={navigate}
+            />
           )}
         </div>
       </div>
