@@ -707,11 +707,12 @@ function AdminSection({ resource, token }: { resource: AdminResource; token: Tok
                 <thead className="bg-slate-50/90 text-[11px] uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="px-4 py-3 font-bold">Estudiante</th>
-                    <th className="px-4 py-3 font-bold">Código</th>
-                    <th className="px-4 py-3 font-bold">Programa/Carrera</th>
-                    <th className="px-4 py-3 font-bold">Matrículas activas</th>
+                    <th className="px-4 py-3 font-bold">Título</th>
+                    <th className="px-4 py-3 font-bold">Evento</th>
+                    <th className="px-4 py-3 font-bold">Tipo</th>
+                    <th className="px-4 py-3 font-bold">Fecha</th>
                     <th className="px-4 py-3 font-bold">Estado</th>
-                    {resource !== 'users' && resource !== 'students' && <th className="px-4 py-3 font-bold">Acciones</th>}
+                    {resource !== 'users' && resource !== 'students' && resource !== 'notifications' && <th className="px-4 py-3 font-bold">Acciones</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
